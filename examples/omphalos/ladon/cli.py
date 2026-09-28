@@ -51,7 +51,6 @@ import yaml
 import experiments.common.omphalos_launch as ol  # noqa: E402
 import tools.maintenance.stop_launches as sl  # noqa: E402
 
-from ladon import bench  # noqa: E402
 from ladon import claude_driver as C  # noqa: E402
 from ladon import guard  # noqa: E402
 from ladon import hints as H  # noqa: E402
@@ -73,7 +72,7 @@ PROGRESS = _OMPHALOS_DIR / "PROGRESS.md"
 HINTS = _OMPHALOS_DIR / "HINTS.md"
 CLOSED_HINTS = "docs/CLOSED_HINTS.md"
 BASELINE_SCRIPT = _OMPHALOS_DIR / "experiments/ladon/x_ladon_experiment.py"
-BASELINE_DIR = _OMPHALOS_DIR / bench.BASELINE_DIR
+BASELINE_DIR = _OMPHALOS_DIR / "experiments/output/x_ladon_agentic"
 DRY_BASELINE_DIR = _OMPHALOS_DIR / "experiments" / "output" / "x_train_agentic"
 COMMANDS_DIR = _OMPHALOS_DIR / "commands"
 
@@ -506,6 +505,12 @@ class Ladon:
     # ---- night steps -----------------------------------------------------
 
     def run(self) -> int:
+        raise RuntimeError(
+            "Legacy nights are retired. Use python -m ladon.v2; see ladon/v2/README.md"
+        )
+
+    def _historical_run(self) -> int:
+        """Preserved implementation for auditing; not a supported entrypoint."""
         n = self.night
         try:
             if n.state == "created":
@@ -1341,6 +1346,8 @@ class Ladon:
         return None if h.state == "judged" else res
 
     def arm_problems(self) -> Sequence[str]:
+        from ladon import bench
+
         return (
             bench.SMOKE_PROBLEMS
             if self.night.dry
@@ -2165,8 +2172,6 @@ class LadonCLI:
         for k in night.order:
             h = night.hints[k]
             line = f"  hint {k} [{h.hint_class}] {h.state:<13} {h.outcome or '':<8} {h.title[:50]}"
-            if h.output_dir and h.state in ("screening", "selecting"):
-                line += f"  {L.counts(_OMPHALOS_DIR / h.output_dir)}"
             print(line)
         for i, holder in ol.slot_table():
             print(f"  slot {i}: {holder or 'free'}")
@@ -2181,13 +2186,12 @@ class LadonCLI:
         print(f"  log: {d / 'ladon.log'}")
 
     def report(self, date: str | None = None) -> None:
-        """(Re)render the morning report of a night and print its path."""
+        """Print the existing report path without rewriting historical data."""
         d = (NIGHTS_DIR / date) if date else _latest_night_dir()
         if d is None:
             print("no nights yet")
             return
-        night = S.load(d / "night.yaml")
-        print(RP.write_report(night, night_dir=d, latest=LATEST))
+        print(d / "REPORT.md")
 
     def preflight(self, dry: bool = False, no_claude: bool = False) -> int:
         """Print the preflight table without starting anything."""
@@ -2348,6 +2352,10 @@ class LadonCLI:
 
 
 def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] not in ("status", "report"):
+        raise SystemExit(
+            "Legacy execution is retired. Use python -m ladon.v2 --help (both harnesses); historical status/report remain read-only."
+        )
     fire.Fire(LadonCLI)  # type: ignore[reportUnknownMemberType]
 
 

@@ -26,12 +26,10 @@ from tools.analysis.cell_records import CellRecord  # noqa: E402
 from ladon.verdict import MIN_DISCORDANT_FOR_SIG
 from tools.analysis.decision_audit import sign_test  # noqa: E402
 
-from ladon import bench  # noqa: E402
 from ladon import claude_driver as C  # noqa: E402
 from ladon import guard  # noqa: E402
 from ladon import hints as H  # noqa: E402
 from ladon import launch as L  # noqa: E402
-from ladon import make_partition  # noqa: E402
 from ladon import report as RP  # noqa: E402
 from ladon import state as S  # noqa: E402
 from ladon import verdict as V  # noqa: E402
@@ -125,7 +123,8 @@ def test_parse_real_hints() -> None:
     assert len({h.n for h in hs}) == len(hs)
     assert len({h.n for h in closed}) == len(closed)
     assert all(h.status not in ("done", "discarded") for h in hs)
-    assert all(h.title and h.tag for h in hs + closed)
+    # Tags are optional in newer human-authored hints; IDs/titles are not.
+    assert all(h.title for h in hs + closed)
 
 
 _HINT_FIXTURE = """# Hints
@@ -251,7 +250,8 @@ def test_progress_section_roundtrip() -> None:
     lines = out.splitlines()
     first = next(i for i, ln in enumerate(lines) if H.HEADING_RE.match(ln))
     assert lines[first] == heading
-    assert out.startswith(text[:200])
+    assert out.startswith(text.split("\n## ", 1)[0])
+    assert text[text.index("\n## ") :] in out
     out = H.append_to_section(out, heading, "- **Hint 1 — x**: y.")
     span = H.find_section(out, heading)
     assert span is not None
@@ -714,6 +714,10 @@ def test_night_roundtrip_and_report() -> None:
 
 
 def test_partition_and_bench() -> None:
+    # Historical exhaustive test: opt in only when protected partitions are
+    # explicitly reopened. Ordinary Ladon tests do not import these modules.
+    from ladon import bench, make_partition
+
     assert make_partition.check() == []
     assert len(bench.LADONX_PROBLEMS) == 40
     cfg = bench.ladon_config(next(iter(bench.LADONX_PROBLEMS)), 1)

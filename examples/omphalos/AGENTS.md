@@ -160,6 +160,33 @@ this restriction in both harnesses through this canonical instruction file.
 
 ## Running experiments (since 2026-08-26)
 
+**X3 reproduction follow-up, Guille 2026-09-18:** implement the approved
+exhaustive investigation plus exactly four fresh arms (original X3 versus
+empty context, each at 32768 and 8192 output tokens), all 40 validationX
+problems and two replicates: 320 attempts. At most **$20 additional within
+the original $50 thesis ceiling**, $18 matrix + $2 infrastructure reserve.
+Entry point for both harnesses: `python -m experiments.ace_x3_reproduction`.
+Correct cache-write accounting in versioned sidecars, preserve historical
+controller admission for reproduction, and enforce the ceiling using full
+provider tariff liability. No extra seeds or unfavorable replacements;
+unknown bills pause and censoring prevents a complete verdict. No training,
+model/prompt/rule changes, artificial cache warmup, or default promotion.
+testX and protected challenge remain closed. Keep sealed old code intact.
+Stage deliverables uncommitted; local tracking remains unstaged.
+
+**Active authorization, Guille 2026-09-18:** implement the approved exhaustive
+ACE thesis audit and two development rounds under a **fresh $50 ceiling**,
+independent of older ledgers. Entry point: `python -m experiments.ace_thesis`.
+trainX supplies learning; validationX supplies the reused development benchmark.
+testX and protected challenge data remain completely closed, including mixed
+reports. Targets: +10 percentage points coverage OR at least 10% lower
+all-attempt inference spend without pooled coverage loss. Learning is separate;
+report preparation/amortization. No per-replicate veto or significance chasing.
+The reference to inferior models concerns previous coding/review assistants,
+not a request to replace the Luna solver. Two bounded training rounds, at most
+four fresh interleaved validation arms, no default promotion. Stage uncommitted.
+The historical authorizations below do not limit this newly approved study.
+
 **Active authorization, Guille 2026-09-17:** implement the sanitized ACE
 audit and refinements with **at most $25 new experiment spend**, independent
 of the older $50 campaign. trainX may supply learning and development;
@@ -308,6 +335,15 @@ are separate. Topic commits remain authorized; no default promotion.
 - Leave changes staged and uncommitted — Guille commits.
 
 ## Ladon (overnight loop, since 2026-09-03)
+
+**Superseded for new work, Guille 2026-09-21:** the approved v2 redesign is
+implemented in `ladon/v2/`, with the same CLI for both harnesses. Read
+`ladon/v2/README.md` and the v2 section of `ladon/AGENTS.md`. Legacy launch
+commands are retired; historical status/report remain read-only. New runs
+use login-backed OpenAI research and solver decisions, explicit API fallback,
+isolated candidates, independent kernel verification, complete clustered
+evaluation at alpha=0.10, and human default promotion. The legacy rules
+below remain documentation of old nights and cannot authorize a new one.
 
 - `ladon/` runs unattended nights: hint → arm → paired verdict →
   KEEP commit / DISCARD / INSPECT ("inspect with Fable") / HUMAN.

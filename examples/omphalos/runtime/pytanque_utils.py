@@ -181,6 +181,13 @@ def _open_and_replay(
     every tactic and lets Rocq reject tactics after the goal is gone,
     exactly as before.
     """
+    from runtime.proof_safety import UnsafeProof, proof_body
+
+    try:
+        if tactics:
+            proof_body("\n".join(tactics), wrappers=False)
+    except UnsafeProof as e:
+        return _Replay(state=None, succeeded=[], start_error=str(e))
     memo = _memo_enabled(client)
     k, state = (
         _memo_longest_prefix(abs_file, theorem_name, tactics)
@@ -436,9 +443,7 @@ def split_into_tactics(script: str) -> list[str]:
         if not buffer and line in {
             "Proof.",
             "Qed.",
-            "Admitted.",
             "Defined.",
-            "Abort.",
         }:
             continue
         buffer.append(line)
@@ -471,7 +476,7 @@ def _safe_goals(client: Pytanque, state: State) -> list[str]:
     except Exception:
         if tb.CURRENT.get() is not None:
             raise
-        return []
+        return ["<goal state unavailable: the prover query failed>"]
     out: list[str] = []
     for g in goals or []:
         try:
@@ -481,6 +486,18 @@ def _safe_goals(client: Pytanque, state: State) -> list[str]:
         except Exception:
             out.append("<unprintable goal>")
     return out
+
+
+def _goal_count(client: Pytanque, state: State) -> int | None:
+    """A failed query is unknown, never evidence of logical progress."""
+    import runtime.tool_budget as tb
+
+    try:
+        return len(client.goals(state))
+    except Exception:
+        if tb.CURRENT.get() is not None:
+            raise
+        return None
 
 
 @contextmanager
@@ -1309,7 +1326,10 @@ def _probe_goals(
                 after = client.run(state, probe, timeout=tactic_timeout)
             except Exception:
                 continue  # rejected or timed out: try the next one
-            if after.proof_finished or len(_safe_goals(client, after)) < n:
+            count = (
+                None if after.proof_finished else _goal_count(client, after)
+            )
+            if after.proof_finished or (count is not None and count < n):
                 found = tac
                 break
         closers.append(found)

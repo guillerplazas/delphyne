@@ -105,6 +105,68 @@ def test_transport() -> None:
             )
 
 
+def test_ladon_standard_tariff_and_raw_archive(tmp_path: Path) -> None:
+    import json
+
+    ledger = Ledger(tmp_path / "money.sqlite3")
+    ledger.create(1, {"test": 1})
+    archive = tmp_path / "response.json"
+    model = CampaignResponsesModel(
+        options={"model": "gpt-5.6-luna"},
+        pricing=pricing_for("gpt-5.6-luna"),
+        ledger_file=str(ledger.path),
+        stage="test",
+        require_standard_tariff=True,
+        use_reasoning_cache=True,
+        convert_user_feedback_to_tool=True,
+        response_archive=str(archive),
+        request_timeout=12,
+    )
+    usage = ResponseUsage.model_validate(
+        dict(
+            input_tokens=100,
+            output_tokens=20,
+            total_tokens=120,
+            input_tokens_details={"cached_tokens": 10},
+            output_tokens_details={"reasoning_tokens": 12},
+        )
+    )
+    response: Any = SimpleNamespace(
+        id="fake",
+        usage=usage,
+        model="gpt-5.6-luna",
+        status="completed",
+        service_tier="default",
+        model_dump_json=lambda: json.dumps({"usage": usage.to_dict()}),
+    )
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.responses.create.return_value = response
+    req = LLMRequest(chat=(SystemMessage("hello"),), options={})
+    with patch("openai.OpenAI", return_value=client) as factory:
+        with patch.object(
+            CampaignResponsesModel, "_parse_response", return_value=(None, [])
+        ):
+            model.send_request(req, None)
+    assert (
+        client.responses.create.call_args.kwargs["service_tier"] == "default"
+    )
+    assert factory.call_args.kwargs["timeout"] == 12
+    assert json.loads(archive.read_text())["usage"]["input_tokens"] == 100
+    model.response_archive = str(tmp_path / "unsupported.json")
+    response.service_tier = "priority"
+    with patch("openai.OpenAI", return_value=client):
+        try:
+            model.send_request(req, None)
+        except RuntimeError as exc:
+            assert "Unqualified tariff" in str(exc)
+        else:
+            raise AssertionError("Unsupported tariff must retain liability")
+    assert any(
+        g["status"] == "unknown_charge" for g in ledger.summary()["groups"]
+    )
+
+
 def test_allocation_transfer() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         ledger = Ledger(Path(tmp) / "money.sqlite3")

@@ -1,5 +1,12 @@
 # Ladon — the overnight improvement loop
 
+**Historical implementation, retired 2026-09-21.** New work uses
+[Ladon v2](v2/README.md), shared by Codex and Claude Code. The old launch,
+resume, partition and sweep commands below are disabled. Existing verdicts,
+commits and evidence retain their original meaning; they are not v2 results.
+See the [audit](../docs/ladon_v2_audit.md) and
+[thesis experiment protocol](../docs/ladon_v2_experiments.md).
+
 Ladon is omphalos's autoresearch-style loop: while you sleep it takes
 hints from `HINTS.md`, implements each as one isolated experiment arm,
 measures the arm against the canonical pipeline with the house

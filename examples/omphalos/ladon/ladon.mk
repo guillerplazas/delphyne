@@ -1,50 +1,30 @@
-# Ladon — the autonomous overnight improvement loop (ladon/README.md).
-# Included by the omphalos Makefile; every target runs from that dir.
-.PHONY: ladon-night ladon-resume ladon-status ladon-report ladon-selftest
-.PHONY: ladon-test ladon-preflight ladon-dry ladon-partition sweep-x-ladon
-.PHONY: summary-x-ladon
+# Shared by Claude Code and Codex. Historical measurements are untouched.
+.PHONY: ladon-test ladon-preflight ladon-selftest ladon-status ladon-report
+.PHONY: ladon-v2 ladon-night ladon-resume ladon-dry ladon-partition
+.PHONY: sweep-x-ladon summary-x-ladon
 
-# Ladon's unit tests join the omphalos `make test-unit` gate.
 test-unit: ladon-test
 
+# Explicit suite: no eager X-partition loader.
 ladon-test:
-	python -m ladon.test_ladon
-	python -m ladon.make_partition --check
-
-# Start tonight's loop detached (systemd-run --user, else nohup).
-# LADON_ARGS="--max_hints=1 --hints=58" pins the queue; see README.
-ladon-night:
-	python -m ladon.cli launch $(LADON_ARGS)
-
-# Continue the latest night from its persisted state (also detached).
-ladon-resume:
-	python -m ladon.cli launch --resume $(LADON_ARGS)
-
-ladon-status:
-	python -m ladon.cli status $(LADON_ARGS)
-
-ladon-report:
-	python -m ladon.cli report $(LADON_ARGS)
+	python -m pytest -q tests/test_ladon_v2.py tests/test_campaign_budget.py
+	python -m pytest -q ladon/test_ladon.py -k 'not partition_and_bench and not arm_template_renders_and_runs and not pair_archived_baseline_with_itself and not expected_seconds_on_archived_baseline'
 
 ladon-preflight:
-	python -m ladon.cli preflight $(LADON_ARGS)
+	python -m ladon.v2 preflight
 
-# ~1 min: preflight, one structured Sonnet call, one pristine re-check.
-ladon-selftest:
-	python -m ladon.cli selftest $(LADON_ARGS)
+ladon-selftest: ladon-test ladon-preflight
 
-# A dry night in the foreground: synthetic hint, smoke cells only
-# (~$0.05), PROGRESS/HINTS edits on copies, nothing committed.
-ladon-dry:
-	python -m ladon.cli night --dry $(LADON_ARGS)
+# make ladon-v2 LADON_ARGS='prepare pilot-login'
+# make ladon-v2 LADON_ARGS='pilot pilot-login --through qualification'
+ladon-v2:
+	python -m ladon.v2 $(LADON_ARGS)
 
-ladon-partition:
-	python -m ladon.make_partition
+ladon-status:
+	python -m $(if $(LADON_CAMPAIGN),ladon.v2,ladon.cli) status $(LADON_CAMPAIGN) $(LADON_ARGS)
 
-# The canonical baseline on ladonX (Ladon launches it itself when
-# missing; by hand for a fresh baseline after a canonical change).
-sweep-x-ladon:
-	python -m experiments.ladon.x_ladon_experiment run --max_workers=4 --wait
+ladon-report:
+	python -m $(if $(LADON_CAMPAIGN),ladon.v2,ladon.cli) report $(LADON_CAMPAIGN) $(LADON_ARGS)
 
-summary-x-ladon:
-	python -m experiments.ladon.x_ladon_experiment force_summary --add-timing
+ladon-night ladon-resume ladon-dry ladon-partition sweep-x-ladon summary-x-ladon:
+	$(error Legacy execution is retired; use 'make ladon-v2 LADON_ARGS="--help"' and ladon/v2/README.md)

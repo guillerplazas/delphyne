@@ -17,7 +17,7 @@ import time
 import uuid
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 
 import openai
 from openai import omit
@@ -276,6 +276,9 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
     output_limit: int = 32768
     estimate_dollars: bool = False
     halt_on_billing_issue: bool = False
+    request_timeout: float = 600
+    response_archive: str | None = None
+    require_standard_tariff: bool = False
 
     def _input_bound(self, req: LLMRequest) -> int:
         inp, _ = oa.translate_chat_for_responses(
@@ -362,7 +365,7 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                 api_key=self.api_key,
                 base_url=self.base_url,
                 max_retries=0,
-                timeout=600,
+                timeout=self.request_timeout,
             ) as client:
                 response = client.responses.create(
                     model=options["model"],
@@ -380,6 +383,9 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                     if options.get("logprobs", False)
                     else [],
                     store=True,
+                    service_tier="default"
+                    if self.require_standard_tariff
+                    else omit,
                 )
         except Exception as ex:
             rejected = isinstance(ex, openai.APIStatusError) and (
@@ -399,9 +405,40 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                 raise LLMBusyException(ex) from ex
             raise
         usage = response.usage
+        if self.response_archive is not None:
+            # Optional trusted-parent evidence sink; no credentials are part
+            # of a Responses object. Exclusive creation prevents overwrites.
+            archive = Path(self.response_archive)
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open("x") as stream:
+                stream.write(response.model_dump_json())
+                stream.flush()
+                os.fsync(stream.fileno())
         if usage is None:
             ledger.settle(key, None, {"response_id": response.id})
             raise RuntimeError("response has no billing usage")
+        if self.require_standard_tariff:
+            details = cast(
+                dict[str, Any], usage.to_dict().get("input_tokens_details", {})
+            )
+            unsupported = (
+                response.service_tier != "default"
+                or usage.input_tokens > 128000
+                or any(
+                    value for name, value in details.items() if "write" in name
+                )
+            )
+            if unsupported:
+                ledger.settle(
+                    key,
+                    None,
+                    {
+                        "response_id": response.id,
+                        "exception": "UnqualifiedTariff",
+                        "usage": usage.to_dict(),
+                    },
+                )
+                raise RuntimeError("Unqualified tariff; reservation retained")
         spent = oa._compute_spent_budget(  # pyright: ignore[reportPrivateUsage]
             1, self.model_class, self.pricing, usage
         )
@@ -414,7 +451,7 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                 "model": response.model,
                 "input_bound": bound_input,
                 "status": response.status,
-                "http_timeout_seconds": 600,
+                "http_timeout_seconds": self.request_timeout,
             },
         )
         self.reasoning_allowance += usage.output_tokens
