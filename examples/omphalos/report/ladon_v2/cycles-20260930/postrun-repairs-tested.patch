@@ -1,0 +1,366 @@
+--- a/examples/omphalos/tools/reports/ladon_mechanism_exposure.py
++++ b/examples/omphalos/tools/reports/ladon_mechanism_exposure.py
+@@ -8,7 +8,6 @@
+ 
+ import argparse
+ from collections import Counter
+-from dataclasses import asdict
+ import json
+ from pathlib import Path
+ import re
+@@ -31,18 +30,8 @@
+ PITFALLS = "## Pitfalls that burn turns (observed on this benchmark)"
+ 
+ 
+-def canonical_size(
+-    raw: list[dict[str, Any]], *, task_contract: bool = False
+-) -> int:
++def canonical_size(raw: list[dict[str, Any]]) -> int:
+     prefix = cast(dp.AnswerPrefix, pydantic_load(dp.AnswerPrefix, raw))
+-    if task_contract:
+-        return len(
+-            json.dumps(
+-                [asdict(m) for m in prefix],
+-                sort_keys=True,
+-                separators=(",", ":"),
+-            )
+-        )
+     return len(
+         json.dumps(
+             pydantic_dump(dp.AnswerPrefix, prefix),
+@@ -58,8 +47,6 @@
+     call: dict[str, Any],
+     raw: list[dict[str, Any]],
+     limit: int,
+-    *,
+-    task_contract: bool = False,
+ ) -> dict[str, Any]:
+     request = call["request"]
+     chat = request["chat"]
+@@ -85,7 +72,7 @@
+         # system/current-query context. Raw interaction entries each render
+         # one message. Reject any unexpected expansion instead of guessing.
+         omitted = len(raw) + 6 - len(chat)
+-        size = canonical_size(raw, task_contract=task_contract)
++        size = canonical_size(raw)
+         if omitted < 0 or (omitted and size <= 24000):
+             raise ValueError("Unexpected #109 rendering/trigger relationship")
+         row.update(
+@@ -163,7 +150,7 @@
+         "empty_action": value == {"content": "", "tool_calls": []},
+         **(
+             {
+-                "usable_proof_submission": valid
++                "nonempty_action_content": valid
+                 and bool(value.get("content", "").strip())
+             }
+             if require_submission
+@@ -242,7 +229,6 @@
+                     call,
+                     prefixes[i],
+                     limit,
+-                    task_contract=require_submission,
+                 ),
+             }
+         )
+--- a/examples/omphalos/ladon/v2/cycle_report.py
++++ b/examples/omphalos/ladon/v2/cycle_report.py
+@@ -52,8 +52,8 @@
+         "records": records,
+         "candidate_actions": len(rows),
+         "exposed_actions": len(exposed) if hint in (109, 127) else None,
+-        "usable_submissions_after_trigger": sum(
+-            r["usable_proof_submission"] for r in exposed
++        "nonempty_actions_after_trigger": sum(
++            r["nonempty_action_content"] for r in exposed
+         )
+         if hint == 127
+         else None,
+@@ -62,7 +62,7 @@
+         else None,
+         "invalid_candidate_actions": sum(not r["usable_action"] for r in rows),
+         "fresh_inference": 0,
+-        "note": "Exposure is descriptive; benefit requires the matched comparison. Parser differential exposure is unavailable, not zero. Incomplete attempts stay in the experiment denominator.",
++        "note": "Exposure is descriptive; benefit requires the matched comparison. Nonempty action content does not establish proof parsing or correctness. Parser differential exposure is unavailable, not zero. Incomplete attempts stay in the experiment denominator.",
+     }
+     save(folder / "mechanisms.json", value)
+     return {k: v for k, v in value.items() if k != "records"}
+--- a/examples/omphalos/ladon/v2/task_contracts.py
++++ b/examples/omphalos/ladon/v2/task_contracts.py
+@@ -11,7 +11,7 @@
+     109: {
+         "title": "Bound stale rendered conversation",
+         "primary": "cost",
+-        "mechanism": "Override query_prefix on ProposeProofScriptAgentic. When canonical JSON of the prefix exceeds 24000 characters, omit oldest complete oracle/feedback/tool rounds until within the target, keeping at least the two latest complete rounds and the current round, including their verified proof and tool evidence. Do not change or mutate self.prefix, raw feedback, proof checking, first-request text, or budgets. If the protected recent rounds alone exceed the target, retain them intact. Use a copy for rendering; no generated summaries or extra calls.",
++        "mechanism": "Override query_prefix on ProposeProofScriptAgentic. Measure prefix characters as len(json.dumps(pydantic_dump(dp.AnswerPrefix, prefix), ensure_ascii=False, sort_keys=True, separators=(',', ':'))), using delphyne.utils.typing.pydantic_dump. When this size exceeds 24000 characters, omit oldest complete oracle/feedback/tool rounds until within the target, keeping at least the two latest complete rounds and the current round, including their verified proof and tool evidence. Do not change or mutate self.prefix, raw feedback, proof checking, first-request text, or budgets. If the protected recent rounds alone exceed the target, retain them intact. Use a copy for rendering; no generated summaries or extra calls.",
+     },
+     143: {
+         "title": "Bound rendered feedback including errors",
+--- a/examples/omphalos/ladon/v2/task_gates.py
++++ b/examples/omphalos/ladon/v2/task_gates.py
+@@ -20,9 +20,13 @@
+ from pathlib import Path
+ from delphyne.stdlib.environments import DataManager, TemplatesManager
+ from prove_agentic import ProposeProofScriptAgentic as Query
++from delphyne.utils.typing import pydantic_dump
+ 
+ def encode(prefix):
+     return json.dumps([dataclasses.asdict(m) for m in prefix], sort_keys=True, separators=(",", ":"))
++
++def history_size(prefix):
++    return len(json.dumps(pydantic_dump(dp.AnswerPrefix, tuple(prefix)), ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+ 
+ def query(prefix):
+     return Query(spec=None, available_skills={}, toolset="core", turn_budget=32, prefix=prefix)
+@@ -54,10 +58,24 @@
+             p[i] = dataclasses.replace(m, result=("finding-" + str(i) + " ")*900)
+     before = encode(p)
+     displayed = query(p).query_prefix()
+-    check("target_reached", len(encode(displayed)) <= 24000)
++    check("target_reached", history_size(displayed) <= 24000)
+     check("raw_history_unchanged", encode(p) == before)
+     check("recent_rounds_retained", encode(displayed[-4:]) == encode(p[-4:]))
+     check("old_rounds_omitted", len(displayed) < len(p))
++    # Unicode at the exact boundary catches ASCII escaping and
++    # dataclass-field differences in the threshold convention.
++    for target in (24000, 24001):
++        p = list(histories(["tool"]*8 + ["incomplete"])[-1])
++        index = next(i for i, m in enumerate(p) if isinstance(m, dp.ToolResult))
++        p[index] = dataclasses.replace(p[index], result="")
++        p[index] = dataclasses.replace(p[index], result="é"*(target-history_size(p)))
++        assert history_size(p) == target
++        before = encode(p)
++        displayed = query(p).query_prefix()
++        label = "unicode_" + str(target)
++        check(label + "_boundary", encode(displayed) == before if target == 24000 else len(displayed) < len(p) and history_size(displayed) <= 24000)
++        check(label + "_raw_preserved", encode(p) == before)
++        check(label + "_recent_retained", encode(displayed[-4:]) == encode(p[-4:]))
+ elif hint == 143:
+     env = TemplatesManager([Path(p) for p in ("prompts", "prompts/baselines/agentic", "prompts/baselines/standard")], DataManager([]))
+     def render(q, feedback, *, original=False):
+--- a/examples/omphalos/tests/test_ladon_task_gates.py
++++ b/examples/omphalos/tests/test_ladon_task_gates.py
+@@ -33,12 +33,12 @@
+ ProposeProofScriptAgentic.parser = _test_parser
+ """,
+     109: r"""
+-import dataclasses as _dc
+ import json as _json
++from delphyne.utils.typing import pydantic_dump as _dump
+ def _test_prefix(self):
+     prefix = list(self.prefix)
+     def size():
+-        return len(_json.dumps([_dc.asdict(m) for m in prefix], sort_keys=True, separators=(",", ":")))
++        return len(_json.dumps(_dump(dp.AnswerPrefix, tuple(prefix)), ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+     while len(prefix) > 4 and size() > 24000:
+         del prefix[:2]
+     return tuple(prefix)
+@@ -107,6 +107,32 @@
+     assert all(row["passed"] for row in positive["scenarios"])
+ 
+ 
++def test_history_gate_rejects_escaped_dataclass_threshold(
++    tmp_path: Path,
++) -> None:
++    root = tmp_path / "source"
++    snapshot(root)
++    wrong = (
++        PATCHES[109]
++        .replace(
++            "import json as _json",
++            "import json as _json\nimport dataclasses as _dc",
++        )
++        .replace(
++            "_dump(dp.AnswerPrefix, tuple(prefix)), ensure_ascii=False",
++            "[_dc.asdict(m) for m in prefix]",
++        )
++    )
++    with (root / "prove_agentic.py").open("a") as stream:
++        stream.write("\n" + wrong)
++    result = check(root, 109)
++    assert not result["passed"], result
++    cases = {r["case"]: r["passed"] for r in result["scenarios"]}
++    assert cases["target_reached"]
++    assert cases["old_rounds_omitted"]
++    assert not cases["unicode_24000_boundary"]
++
++
+ def test_task_gate_accepts_feedback_render_override(tmp_path: Path) -> None:
+     root = tmp_path / "source"
+     snapshot(root)
+--- a/examples/omphalos/ladon/v2/study_runner.py
++++ b/examples/omphalos/ladon/v2/study_runner.py
+@@ -35,7 +35,12 @@
+ 
+ 
+ def code_identity() -> dict[str, str]:
+-    files = manifest(OMPHALOS_ROOT, source_paths())
++    # Host reporting is imported during cycle comparison and must
++    # share the source freeze, without expanding worker snapshots.
++    files = manifest(
++        OMPHALOS_ROOT,
++        [*source_paths(), "tools/reports/ladon_mechanism_exposure.py"],
++    )
+     framework = OMPHALOS_ROOT.parents[1] / "src/delphyne"
+     for path in sorted(framework.rglob("*")):
+         if path.is_file() and "__pycache__" not in path.parts:
+--- a/examples/omphalos/ladon/v2/cycle_repairs.py
++++ b/examples/omphalos/ladon/v2/cycle_repairs.py
+@@ -26,6 +26,8 @@
+         "__main__",
+     )
+ }
++
++HOST_FILES.add("tools/reports/ladon_mechanism_exposure.py")
+ 
+ 
+ def revisions(root: Path) -> list[dict[str, Any]]:
+--- a/examples/omphalos/ladon/v2/actions.py
++++ b/examples/omphalos/ladon/v2/actions.py
+@@ -1,4 +1,4 @@
+-"""Version 3 wire actions: typed arguments with strict, bounded schemas.
++"""Typed login actions and versioned provider request envelopes.
+ 
+ Optional arguments are represented by object variants, so omission retains
+ the tool's own default. Null is never invented as a default sentinel.
+@@ -17,6 +17,29 @@
+ SOLVER_STRING = 16384
+ RESEARCH_STRING = 65536
+ MAX_ARRAY = 64
++
++
++def provider_payload(
++    payload: dict[str, Any], *, contract: str | None
++) -> dict[str, Any]:
++    """Preserve legacy input; v3 keeps cache namespaces in host evidence.
++
++    The provider model is supplied separately by the trusted registration.
++    Raw requests still identify the worker cache and exact replay. The new
++    copy changes only the model-facing envelope, never the stored request.
++    """
++    if contract not in (
++        None,
++        "typed-actions-1",
++        "typed-actions-2",
++        "typed-actions-3",
++    ):
++        raise ValueError("Unknown provider request contract")
++    if contract != "typed-actions-3":
++        return payload
++    result = deepcopy(payload)
++    result["options"].pop("model", None)
++    return result
+ 
+ 
+ def bounded(
+--- a/examples/omphalos/ladon/v2/contracts.py
++++ b/examples/omphalos/ladon/v2/contracts.py
+@@ -190,7 +190,7 @@
+         if type(self) is OutputTrialSpec and self.protocol != "ladon-v2.3":
+             raise ValueError("Version 4 requires ConcurrentTrialSpec")
+         if self.action_contract not in (
+-            ("typed-actions-1", "typed-actions-2")
++            ("typed-actions-1", "typed-actions-2", "typed-actions-3")
+             if self.protocol == "ladon-v2.4"
+             else ("typed-actions-1",)
+         ) or (
+--- a/examples/omphalos/ladon/v2/inference.py
++++ b/examples/omphalos/ladon/v2/inference.py
+@@ -362,10 +362,18 @@
+                             if isinstance(self.spec, OutputTrialSpec)
+                             and not researcher
+                             and not req.tools
+-                            and self.spec.action_contract == "typed-actions-2"
++                            and self.spec.action_contract
++                            in ("typed-actions-2", "typed-actions-3")
+                             else ""
+                         )
+-                        + canonical(payload)
++                        + canonical(
++                            actions.provider_payload(
++                                payload,
++                                contract=self.spec.action_contract
++                                if isinstance(self.spec, OutputTrialSpec)
++                                else None,
++                            )
++                        )
+                     )
+                     if researcher and req.structured_output:
+                         schema = (
+@@ -383,7 +391,7 @@
+                                     self.spec, OutputTrialSpec
+                                 )
+                                 and self.spec.action_contract
+-                                == "typed-actions-2",
++                                in ("typed-actions-2", "typed-actions-3"),
+                             )
+                             if typed
+                             else action_schema(req)
+--- a/examples/omphalos/ladon/v2/cycles.py
++++ b/examples/omphalos/ladon/v2/cycles.py
+@@ -63,12 +63,21 @@
+     return [group[i] for i in range(4) for group in groups]
+ 
+ 
+-def prepare(root: Path) -> dict[str, Any]:
++def prepare(
++    root: Path, *, action_contract: str | None = None
++) -> dict[str, Any]:
++    if action_contract not in (None, "typed-actions-2", "typed-actions-3"):
++        raise Halt("Unknown bounded-cycle request contract")
+     path = root / "study.json"
+     if path.exists():
+         value = json.loads(path.read_text())
+         if value.get("protocol") != "ladon-cycles-1":
+             raise Halt("Existing folder belongs to another protocol")
++        if (
++            action_contract is not None
++            and action_contract != value["action_contract"]
++        ):
++            raise Halt("Existing cycle request contract differs")
+         return value
+     tasks = {str(k): dict(TASKS[k]) for k in (109, 127, 146)}
+     tasks["127"]["mechanism"] += (
+@@ -104,7 +113,7 @@
+         "max_workers": 4,
+         "max_operational_revisions": 2,
+         "profile": "owned-workers-1",
+-        "action_contract": "typed-actions-2",
++        "action_contract": action_contract or "typed-actions-2",
+         "output_control": "output-control-3",
+         "qualification_order": [
+             {"draw": draw, "workers": workers}
+@@ -145,6 +154,7 @@
+         "protocol": "ladon-v2.4",
+         "study_root": str(root.resolve()),
+         "study_identity": digest(record),
++        "action_contract": record["action_contract"],
+     }
+ 
+ 
+--- a/examples/omphalos/ladon/v2/__main__.py
++++ b/examples/omphalos/ladon/v2/__main__.py
+@@ -82,6 +82,12 @@
+     ):
+         p = sub.add_parser(name)
+         p.add_argument("campaign")
++        if name == "prepare-cycles":
++            p.add_argument(
++                "--action-contract",
++                choices=("typed-actions-2", "typed-actions-3"),
++                help="Optional provider envelope version for a new registration",
++            )
+         if name == "resume-validation":
+             p.add_argument("--cycles", required=True)
+         if name == "repair-cycles":
+@@ -301,7 +307,9 @@
+             if args.command == "summarize-cycles":
+                 value = export_cycles(folder)
+             elif args.command == "prepare-cycles":
+-                value = cycles.prepare(folder)
++                value = cycles.prepare(
++                    folder, action_contract=args.action_contract
++                )
+             else:
+                 with stream_slots(
+                     4,
