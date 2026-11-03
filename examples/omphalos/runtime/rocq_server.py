@@ -572,12 +572,37 @@ class PetServerManager:
         self.recycles[reason] += 1
         if s is None or s.owner_pid != os.getpid():
             return
-        if s.proc.poll() is None:
+        observed_exit = s.proc.poll()
+        if observed_exit is None:
             s.proc.kill()
             try:
                 s.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        # Keep process evidence before dropping the last handle. A signal
+        # alone does not identify an OOM killer or another memory guard.
+        try:
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            with (LOG_DIR / "process-exits.jsonl").open("a") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "at": time.time(),
+                            "pid": s.proc.pid,
+                            "generation": s.generation,
+                            "reason": reason,
+                            "observed_exit_before_recycle": observed_exit,
+                            "host_sent_kill": observed_exit is None,
+                            "exit_after_recycle": s.proc.poll(),
+                            "log_name": s.log_path.name,
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n"
+                )
+                stream.flush()
+        except OSError:
+            _log.exception("Could not preserve pet-server exit diagnostics")
         _log.info("pet-server pid %d recycled: %s", s.proc.pid, reason)
 
     def _forget(self) -> None:
