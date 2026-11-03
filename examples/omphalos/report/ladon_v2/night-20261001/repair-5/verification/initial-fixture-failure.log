@@ -1,0 +1,99 @@
+python -c 'from runtime.development_only import install; install(); import pytest; raise SystemExit(pytest.main(["-q", "tests/test_ladon_night.py", "tests/test_ladon_night_recovery.py", "tests/test_ladon_deadline_repair.py", "tests/test_ladon_input_limit.py", "tests/test_ladon_execution_extension.py", "tests/test_ladon_retry_repair.py"]))'
+........................................................................ [ 69%]
+.......................FF.......                                         [100%]
+=================================== FAILURES ===================================
+______ test_all_nine_native_cancellations_require_exact_terminal_evidence ______
+
+tmp_path = PosixPath('/tmp/ldn.KM5E3I/pytest-of-guille/pytest-0/test_all_nine_native_cancellat0')
+
+    def test_all_nine_native_cancellations_require_exact_terminal_evidence(
+        tmp_path: Path,
+    ) -> None:
+        seen = 0
+        for folder in sorted((EVIDENCE / "attempts").iterdir()):
+            if "Settlement window" not in (folder / "failure.json").read_text():
+                continue
+            index = len(list(folder.glob("call-*.json"))) - 1
+            source = folder / f"events-{index}.jsonl"
+            request = folder.name + ":" + str(index)
+>           assert retry_interruption(source, request)["usage"] is None
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_ladon_retry_repair.py:158: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+ladon/v2/failure_evidence.py:168: in retry_interruption
+    error, stop, sent, settled, terminal = (
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ladon/v2/failure_evidence.py:169: in <genexpr>
+    one(m)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+method = 'error'
+
+    def one(method: str) -> dict[str, Any]:
+        rows = [e["params"] for e in events if e.get("method") == method]
+        if len(rows) != 1:
+>           raise Halt("Retry cancellation requires one " + method)
+E           ladon.v2.journal.Halt: Retry cancellation requires one error
+
+ladon/v2/failure_evidence.py:165: Halt
+____ test_five_real_prefixes_reach_exact_boundary_without_new_admission[0] _____
+
+tmp_path = PosixPath('/tmp/ldn.KM5E3I/pytest-of-guille/pytest-0/test_five_real_prefixes_reach_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x709a13289520>
+position = 0
+
+    @pytest.mark.parametrize("position", range(5))
+    def test_five_real_prefixes_reach_exact_boundary_without_new_admission(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: int
+    ) -> None:
+        folder = fixture(tmp_path)
+        before = Journal(folder / "journal.sqlite3").read()
+        batch = cycle_recovery.prepare(tmp_path)
+        assert batch and batch["kind"] == "retry_notification_boundary"
+        assert len(batch["unknowns"]) == 9
+        assert cycle_recovery.prepare(tmp_path) == batch
+        values = list(cycle_recovery.pending(tmp_path).values())
+        assert sorted(v["previous_admissions"] for v in values) == [
+            5,
+            7,
+            10,
+            19,
+            25,
+        ]
+        value = values[position]
+        spec = load(folder)
+        monkeypatch.setattr(runner, "identity", lambda: spec.runtime_identity)
+        active = Coordinator(
+            tmp_path,
+            value["study_identity"],
+            workers=4,
+            deadline=time.time() + 1000,
+        )
+        active.expected_host = None
+        budget = ConcurrentBudget(tmp_path, value["study_identity"])
+        monkeypatch.setattr("ladon.v2.concurrent.coordinator", lambda _: active)
+        monkeypatch.setattr("ladon.v2.study_budget.for_spec", lambda _: budget)
+        global_before = budget.read()
+        cell = next(c for c in spec.cells if c.key + ":0" == value["attempt"])
+        problems = json.loads((folder / "problems.json").read_text())
+    
+        class BoundaryReached(Exception):
+            pass
+    
+        def capture(broker: Broker, request: dict[str, Any], _event: Any) -> Any:
+            assert request == value["request"] and broker.resume_request is None
+            assert broker.index == value["previous_admissions"]
+            raise BoundaryReached()
+    
+        monkeypatch.setattr(Broker, "_ready_login", capture)
+>       with active.running(), pytest.raises(BoundaryReached):
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'tests.test_ladon_retry_repair.test_five_real_prefixes_reach_exact_boundary_without_new_admission.<locals>.BoundaryReached'>
+
+tests/test_ladon_retry_repair.py:214: Failed
+=========================== short test summary info ============================
+FAILED tests/test_ladon_retry_repair.py::test_all_nine_native_cancellations_require_exact_terminal_evidence
+FAILED tests/test_ladon_retry_repair.py::test_five_real_prefixes_reach_exact_boundary_without_new_admission[0]
+2 failed, 102 passed in 444.29s (0:07:24)
+make: *** [ladon/ladon.mk:10: ladon-test] Error 1

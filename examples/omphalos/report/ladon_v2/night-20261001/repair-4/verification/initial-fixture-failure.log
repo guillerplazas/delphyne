@@ -1,0 +1,95 @@
+python -c 'from runtime.development_only import install; install(); import pytest; raise SystemExit(pytest.main(["-q", "tests/test_ladon_night.py", "tests/test_ladon_night_recovery.py", "tests/test_ladon_deadline_repair.py", "tests/test_ladon_input_limit.py", "tests/test_ladon_execution_extension.py"]))'
+........................................................................ [ 82%]
+..............F                                                          [100%]
+=================================== FAILURES ===================================
+____________ test_sixteen_owned_admissions_settle_in_both_journals _____________
+
+tmp_path = PosixPath('/tmp/ldn.bocge3/pytest-of-guille/pytest-0/test_sixteen_owned_admissions_0')
+
+    
+    
+    def test_sixteen_owned_admissions_settle_in_both_journals(
+        tmp_path: Path,
+    ) -> None:
+        record, extension = setup(tmp_path)
+        save(tmp_path / "execution-extension.json", extension)
+        budget = ConcurrentBudget(tmp_path, digest(record))
+        budget.create()
+        spec = ConcurrentTrialSpec(
+            "validation",
+            "codex_chatgpt",
+            "test",
+            "medium",
+            tuple(Cell(f"t{i}", 0, "control", "validation") for i in range(16)),
+            {},
+            {f"t{i}": f"t{i}" for i in range(16)},
+            Tariff("test", "2026-10-01", 1, 0, 2),
+            study_root=str(tmp_path),
+            study_identity=digest(record),
+        )
+        spec = replace(spec, action_contract="typed-actions-3")
+        journal = Journal(tmp_path / "validation/journal.sqlite3")
+        journal.create(spec)
+        active = Coordinator(
+            tmp_path, digest(record), workers=16, deadline=extension["deadline"]
+        )
+        barrier = threading.Barrier(16)
+    
+        def job(index: int) -> None:
+            attempt = journal.begin(spec.cells[index], spec)
+            assert active.quota is not None
+            active.quota.observe(
+                {
+>                   "observed_at": datetime.now(UTC).isoformat(),
+             ^^^^^^^^^^^^^^^^
+                    "ordinary_usage_allowed": True,
+                    "quota_ok": True,
+                    "quota_rejected": False,
+                    "buckets": {
+                        "codex": {
+                            "primary": {
+                                "resetsAt": POLICY["resets_at"],
+                                "usedPercent": 52,
+                                "windowDurationMins": 10080,
+                            }
+                        }
+                    },
+                },
+                spec.identity + ":" + attempt,
+            )
+
+tests/test_ladon_execution_extension.py:137: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../../lib/python3.12/contextlib.py:137: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+ladon/v2/concurrent.py:306: in running
+    ConcurrentBudget(self.root, self.identity).check()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <ladon.v2.concurrent.ConcurrentBudget object at 0x7610703a1550>
+
+    def check(self) -> None:
+        super().check()
+        record = json.loads((self.root / "study.json").read_text())
+        if record.get("protocol") not in ("ladon-cycles-1", "ladon-night-1"):
+            return
+        names = [
+            "qualification-w1",
+            "qualification-w4",
+            *[
+                f"cycle-{i}/{stage}"
+                for i in range(1, 4)
+                for stage in ("candidate", "train", "validation")
+            ],
+        ]
+        if record.get("protocol") == "ladon-night-1":
+>           names = record["stages"]
+                    ^^^^^^^^^^^^^^^^
+E           KeyError: 'stages'
+
+ladon/v2/concurrent.py:369: KeyError
+=========================== short test summary info ============================
+FAILED tests/test_ladon_execution_extension.py::test_sixteen_owned_admissions_settle_in_both_journals
+1 failed, 86 passed in 188.67s (0:03:08)
+make: *** [ladon/ladon.mk:10: ladon-test] Error 1

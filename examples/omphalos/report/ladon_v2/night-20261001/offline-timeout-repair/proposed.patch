@@ -1,0 +1,422 @@
+--- a/ladon/v2/codex.py
++++ b/ladon/v2/codex.py
+@@ -209,13 +209,21 @@
+         self.inference_admitted = False
+ 
+     def __enter__(self) -> "AppServer":
+-        version = subprocess.run(
+-            ["codex", "--version"],
+-            capture_output=True,
+-            text=True,
+-            check=True,
+-            timeout=min(10, max(0.001, self.deadline - time.monotonic())),
+-        ).stdout.strip()
++        try:
++            version = subprocess.run(
++                ["codex", "--version"],
++                capture_output=True,
++                text=True,
++                check=True,
++                timeout=min(10, max(0.001, self.deadline - time.monotonic())),
++            ).stdout.strip()
++        except subprocess.TimeoutExpired as exc:
++            # Readiness and the caller's admission reserve use TimeoutError.
++            # subprocess has a separate timeout hierarchy; normalize only
++            # this local, pre-inference operation and preserve its cause.
++            raise TimeoutError(
++                "Codex version check deadline exhausted"
++            ) from exc
+         if version not in {"codex-cli " + v for v in self.client_versions}:
+             raise Halt(
+                 "Codex version changed; requalify the adapter before inference"
+--- a/ladon/v2/cycle_recovery.py
++++ b/ladon/v2/cycle_recovery.py
+@@ -7,16 +7,33 @@
+ 
+ import json
+ from pathlib import Path
++import re
+ import shutil
+ import sqlite3
+ from typing import Any
+ 
+ from .artifacts import digest, file_sha, manifest, save
+-from .contracts import ConcurrentTrialSpec
++from .contracts import ConcurrentTrialSpec, TIME_ADMISSION_RESERVE_SECONDS
+ from .journal import Halt, Journal
+ from .registration import load
+ 
+ VERSION_STOP = "Codex version changed; requalify the adapter before inference"
++
++
++def dispatched(events: list[dict[str, Any]]) -> bool:
++    """Recognize both native turn events and our pre-send RPC marker."""
++    return any(
++        e.get("method")
++        in ("turn/started", "turn/completed", "thread/tokenUsage/updated")
++        or (
++            e.get("method") == "ladon/rpc_started"
++            and (
++                e.get("params", {}).get("operation") == "turn/start"
++                or e.get("params", {}).get("method") == "turn/start"
++            )
++        )
++        for e in events
++    )
+ 
+ 
+ def recovery(root: Path) -> dict[str, Any] | None:
+@@ -57,7 +74,8 @@
+     ):
+         batch = json.loads(path.read_text())
+         if (
+-            batch["kind"] != "quota_reset_jitter"
++            batch["kind"]
++            not in ("quota_reset_jitter", "readiness_time_boundary")
+             or batch["archive"] != str(path.parent.relative_to(root))
+             or batch["study_identity"]
+             != digest(json.loads((root / "study.json").read_text()))
+@@ -108,7 +126,11 @@
+         or any(q["receipt"] is None or q["cost"] is None for q in requests)
+         or (
+             value.get("kind")
+-            in ("quota_notification_jitter", "quota_reset_jitter")
++            in (
++                "quota_notification_jitter",
++                "quota_reset_jitter",
++                "readiness_time_boundary",
++            )
+             and digest(requests) != value["prior_requests_sha256"]
+         )
+         or any(e["id"] == "resume:" + row["id"] for e in state["events"])
+@@ -131,6 +153,9 @@
+             return old
+     record = json.loads((root / "study.json").read_text())
+     if record.get("protocol") == "ladon-night-1":
++        boundary = prepare_deadline_batch(root)
++        if boundary is not None:
++            return boundary
+         if not (root / "pre-admission-recovery/record.json").exists():
+             return prepare_quota_stop(root)
+         return prepare_quota_batch(root)
+@@ -220,6 +245,173 @@
+     return value
+ 
+ 
++def prepare_deadline_batch(root: Path) -> dict[str, Any] | None:
++    """Continue collateral stops after a local version-check time boundary.
++
++    The triggering failed opportunity stays failed and is never retried.
++    This validates evidence only; a separately authorized host revision is
++    required to clear the campaign stop. No quota state is acknowledged.
++    """
++    stop = json.loads((root / "stopped.json").read_text())
++    reason = stop.get("reason", "")
++    match = re.fullmatch(
++        r"TimeoutExpired: Command '\['codex', '--version'\]' "
++        r"timed out after ([0-9.]+) seconds",
++        reason,
++    )
++    if match is None:
++        return None
++    if not 0 < float(match[1]) <= 0.1:
++        raise Halt("Version timeout is not an admission-boundary event")
++    stage = stop.get("phase")
++    if stage not in ("qualification", "train", "validation"):
++        raise Halt("Deadline continuation requires a registered solver stage")
++    archive = root / "pre-admission-recoveries" / digest(stop)
++    if (archive / "record.json").exists():
++        recoveries(root)
++        return json.loads((archive / "record.json").read_text())
++    folder = root / stage
++    spec = load(folder)
++    if not isinstance(spec, ConcurrentTrialSpec) or spec.role != "solver":
++        raise Halt("Deadline continuation requires a concurrent solver")
++    state = Journal(folder / "journal.sqlite3").read()
++    if any(
++        q["receipt"] is None or q["cost"] is None for q in state["requests"]
++    ):
++        raise Halt("Deadline continuation has unresolved admissions")
++    with sqlite3.connect(root / "allowance.sqlite3") as db:
++        if db.execute(
++            "SELECT 1 FROM requests WHERE receipt IS NULL OR cost IS NULL"
++        ).fetchone():
++            raise Halt("Shared allowance has unresolved admissions")
++    incomplete = [
++        a
++        for a in state["attempts"]
++        if a["state"] not in ("complete", "failed")
++    ]
++    if not 1 <= len(incomplete) <= 3 or any(
++        a["state"] != "censored" for a in incomplete
++    ):
++        raise Halt("Deadline continuation has an unexpected attempt boundary")
++    failed = [
++        a
++        for a in state["attempts"]
++        if a["state"] == "failed"
++        and json.loads(a["result"]).get("error_type") == "TimeoutExpired"
++    ]
++    if len(failed) != 1:
++        raise Halt("Deadline continuation needs one identified failed trigger")
++    rows: list[dict[str, Any]] = []
++    for row in [*failed, *incomplete]:
++        requests = [q for q in state["requests"] if q["attempt"] == row["id"]]
++        index = len(requests)
++        if not 0 < index < spec.max_decisions or any(
++            e["id"] == "resume:" + row["id"] for e in state["events"]
++        ):
++            raise Halt(
++                "Deadline continuation has repeated or invalid admissions"
++            )
++        evidence = folder / "attempts" / row["id"]
++        failure = json.loads((evidence / "failure.json").read_text())
++        intent = json.loads((evidence / f"intent-{index:04}.json").read_text())
++        native = [
++            json.loads(line)
++            for line in (evidence / f"events-{index}.jsonl")
++            .read_text()
++            .splitlines()
++        ]
++        trigger = row["state"] == "failed"
++        expected_failure = (
++            ("TimeoutExpired", reason.removeprefix("TimeoutExpired: "))
++            if trigger
++            else ("Halt", reason)
++        )
++        if (
++            (failure.get("type"), failure.get("message")) != expected_failure
++            or intent.get("admitted") is not False
++            or intent.get("request_index") != index
++            or sorted(p.name for p in evidence.glob("call-*.json"))
++            != [f"call-{i:04}.json" for i in range(index)]
++            or sorted(p.name for p in evidence.glob("completion-*.json"))
++            != [f"completion-{i:04}.json" for i in range(index)]
++            or dispatched(native)
++        ):
++            raise Halt(
++                "Deadline continuation lacks an exact unadmitted boundary"
++            )
++        elapsed = max(
++            failure["elapsed_seconds"],
++            json.loads(row["result"])["elapsed_seconds"],
++            spec.cell_seconds - intent["remaining_seconds"],
++        )
++        if not 0 < elapsed < spec.cell_seconds:
++            raise Halt("Deadline continuation has no remaining original time")
++        if trigger:
++            if (
++                elapsed < spec.cell_seconds - TIME_ADMISSION_RESERVE_SECONDS
++                or not TIME_ADMISSION_RESERVE_SECONDS
++                <= intent["remaining_seconds"]
++                <= TIME_ADMISSION_RESERVE_SECONDS + 1
++                or len(native) != 1
++                or native[0].get("method") != "ladon/readiness"
++                or native[0].get("params", {}).get("inference_admitted")
++                is not False
++                or native[0]["params"].get("error_type") != "TimeoutExpired"
++                or native[0]["params"].get("retry") is not False
++            ):
++                raise Halt(
++                    "Failed trigger does not establish the time boundary"
++                )
++            continue
++        if elapsed >= spec.cell_seconds - TIME_ADMISSION_RESERVE_SECONDS:
++            raise Halt("Collateral stop has exhausted its admission reserve")
++        rows.append(
++            {
++                "spec_identity": spec.identity,
++                "stage": stage,
++                "attempt": row["id"],
++                "elapsed_seconds": elapsed,
++                "request": intent["request"],
++                "previous_admissions": index,
++                "prior_requests_sha256": digest(requests),
++            }
++        )
++    names: list[str] = []
++    for row in [*failed, *incomplete]:
++        evidence = folder / "attempts" / row["id"]
++        target = archive / "attempts" / row["id"]
++        target.mkdir(parents=True)
++        for path in sorted(evidence.iterdir()):
++            if path.is_file():
++                shutil.copyfile(path, target / path.name)
++                names.append(str((target / path.name).relative_to(archive)))
++    for source, name in (
++        (folder / "journal.sqlite3", "local.sqlite3"),
++        (root / "allowance.sqlite3", "shared.sqlite3"),
++    ):
++        with (
++            sqlite3.connect(source) as original,
++            sqlite3.connect(archive / name) as dest,
++        ):
++            original.backup(dest)
++        names.append(name)
++    for name in ("stopped.json", "quota-state.json"):
++        shutil.copyfile(root / name, archive / name)
++        names.append(name)
++    value: dict[str, Any] = {
++        "kind": "readiness_time_boundary",
++        "study_identity": spec.study_identity,
++        "archive": str(archive.relative_to(root)),
++        "stage": stage,
++        "attempts": rows,
++        "retained_failed_attempt": failed[0]["id"],
++        "new_attempts": 0,
++        "files": manifest(archive, names),
++    }
++    save(archive / "record.json", value)
++    return value
++
++
+ def prepare_quota_batch(root: Path) -> dict[str, Any] | None:
+     """Seal known prefixes stopped before admission by bounded quota jitter.
+ 
+@@ -285,19 +477,7 @@
+             != [f"call-{i:04}.json" for i in range(index)]
+             or sorted(p.name for p in evidence.glob("completion-*.json"))
+             != [f"completion-{i:04}.json" for i in range(index)]
+-            or any(
+-                e.get("method")
+-                in (
+-                    "turn/started",
+-                    "turn/completed",
+-                    "thread/tokenUsage/updated",
+-                )
+-                or (
+-                    e.get("method") == "ladon/rpc_started"
+-                    and e.get("params", {}).get("method") == "turn/start"
+-                )
+-                for e in native
+-            )
++            or dispatched(native)
+         ):
+             raise Halt("Quota continuation lacks an exact unadmitted boundary")
+         elapsed = max(
+@@ -424,7 +604,8 @@
+         if original.exists() and not preserved.exists():
+             prefix = (
+                 "attempts/" + value["attempt"] + "/"
+-                if value.get("kind") == "quota_reset_jitter"
++                if value.get("kind")
++                in ("quota_reset_jitter", "readiness_time_boundary")
+                 else ""
+             )
+             if manifest(folder, [name])[name] != value["files"][prefix + name]:
+@@ -485,11 +666,7 @@
+         or intent.get("request_index") != index
+         or [p.name for p in calls]
+         != [f"call-{i:04}.json" for i in range(index)]
+-        or any(
+-            e.get("method")
+-            in ("turn/started", "turn/completed", "thread/tokenUsage/updated")
+-            for e in native
+-        )
++        or dispatched(native)
+     ):
+         raise Halt("Quota continuation lacks an exact unadmitted boundary")
+     snapshots: list[dict[str, Any]] = []
+--- a/ladon/v2/cycle_repairs.py
++++ b/ladon/v2/cycle_repairs.py
+@@ -1,4 +1,4 @@
+-"""At most two explicit, tested host repairs; deadlines never restart."""
++"""Bounded tested host repairs; an explicit amendment can add one revision."""
+ 
+ import json
+ from pathlib import Path
+@@ -33,7 +33,42 @@
+ HOST_FILES.add("tools/reports/ladon_mechanism_exposure.py")
+ 
+ 
++def repair_limit(root: Path, record: dict[str, Any]) -> int:
++    """Keep the original registration intact; allow one bound exception.
++
++    The caller writes this separate record only after explicit user approval.
++    It binds one third repair to the second revision and original stop. It
++    cannot add trials, extend deadlines, or authorize a fourth repair.
++    """
++    path = root / "operational-extension.json"
++    if not path.exists():
++        return min(2, record["max_operational_revisions"])
++    value = json.loads(path.read_text())
++    window = json.loads((root / "live-window.json").read_text())
++    if (
++        record.get("protocol") != "ladon-night-1"
++        or record["max_operational_revisions"] != 2
++        or value.get("protocol") != "ladon-night-third-repair-1"
++        or value.get("study_identity") != digest(record)
++        or value.get("authorized_by") != "Guille"
++        or not isinstance(value.get("authorization"), str)
++        or not value["authorization"].strip()
++        or value.get("additional_revisions") != 1
++        or value.get("previous_revision_sha256")
++        != file_sha(root / "operational-revisions/02/revision.json")
++        or value.get("deadline") != window["deadline"]
++        or value.get("allowances_replenished") is not False
++        or type(value.get("authorized_at")) not in (int, float)
++        or not window["started_at"]
++        <= value["authorized_at"]
++        < window["deadline"]
++    ):
++        raise Halt("Invalid third-repair authorization amendment")
++    return 3
++
++
+ def revisions(root: Path) -> list[dict[str, Any]]:
++    study = json.loads((root / "study.json").read_text())
+     rows: list[dict[str, Any]] = []
+     for path in sorted(
+         (root / "operational-revisions").glob("*/revision.json")
+@@ -56,8 +91,18 @@
+             or record["allowances_replenished"] is not False
+         ):
+             raise Halt("Repair changed the registered deadline or allowance")
++        if record["index"] == 3:
++            path = root / "operational-extension.json"
++            if (
++                not path.exists()
++                or record.get("authorization_amendment_sha256")
++                != file_sha(path)
++                or json.loads(path.read_text()).get("stopped_sha256")
++                != record["stopped_sha256"]
++            ):
++                raise Halt("Third repair does not match its authorization")
+         rows.append(record)
+-    if len(rows) > 2:
++    if len(rows) > repair_limit(root, study):
+         raise Halt("Operational repair allowance exhausted")
+     return rows
+ 
+@@ -77,13 +122,19 @@
+             "Repair requires a bounded cycle registration and diagnosis"
+         )
+     rows = revisions(root)
+-    if len(rows) >= record["max_operational_revisions"]:
++    if len(rows) >= repair_limit(root, record):
+         raise Halt("Operational repair allowance exhausted")
+     if (root / "finished.json").exists() or not (
+         root / "stopped.json"
+     ).exists():
+         raise Halt("Only a stopped batch can receive an operational repair")
+     verification = json.loads(evidence.read_text())
++    if len(rows) == 2:
++        extension = json.loads(
++            (root / "operational-extension.json").read_text()
++        )
++        if extension.get("stopped_sha256") != file_sha(root / "stopped.json"):
++            raise Halt("Third repair does not match its authorized stop")
+     current = code_identity()
+     prior = current_manifest(root, record)
+     changed = {
+@@ -142,6 +193,10 @@
+         "allowances_replenished": False,
+         "pre_admission_recovery": digest(recovery) if recovery else None,
+     }
++    if index == 3:
++        value["authorization_amendment_sha256"] = file_sha(
++            root / "operational-extension.json"
++        )
+     save(folder / "revision.json", value)
+     if quota is not None:
+         save(folder / "quota-before.json", quota)

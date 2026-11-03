@@ -1,0 +1,411 @@
+--- a/ladon/v2/inference.py
++++ b/ladon/v2/inference.py
+@@ -20,7 +20,7 @@
+ from delphyne.utils.typing import pydantic_dump, pydantic_load
+ from jsonschema.exceptions import ValidationError
+ 
+-from .artifacts import canonical, save
++from .artifacts import canonical, digest, save
+ from .codex import AppServer, Completion, ControlledCompletion
+ from . import actions
+ from .output_control import Limits
+@@ -225,8 +225,22 @@
+             raise TimeBudgetExhausted("Replay of recorded worker stop")
+ 
+     def request(self, payload: dict[str, Any]) -> dict[str, Any]:
+-        if len(canonical(payload).encode()) > 512 * 1024:
+-            raise Halt("Oversized inference request")
++        request_bytes = len(canonical(payload).encode())
++        if request_bytes > 512 * 1024:
++            if self.resume_request is None:
++                if self.replay is not None:
++                    raise Halt(
++                        "Replay unexpectedly reached an oversized request"
++                    )
++                self._input_limit(payload, request_bytes)
++            elif (
++                self.replay is None
++                or self.index != len(self.replay)
++                or payload != self.resume_request
++            ):
++                raise Halt("Oversized continuation request diverged")
++            # An explicitly recorded rejected request may reach the exact
++            # continuation checks below, but can never reach admission.
+         req = pydantic_load(LLMRequest, payload)
+         if req.num_completions != 1 or (
+             req.structured_output is not None
+@@ -294,6 +308,8 @@
+             self.resume_request = None
+             self.replay = None
+             self.replay_progress = None
++        if request_bytes > 512 * 1024:
++            self._input_limit(payload, request_bytes)
+         if self.replay is not None:
+             if (
+                 self.replay_stop
+@@ -605,6 +621,28 @@
+             ):
+                 self.close()
+ 
++    def _input_limit(
++        self, payload: dict[str, Any], request_bytes: int
++    ) -> None:
++        from .runner import CandidateFailure
++
++        save(
++            self.evidence / "input-limit.json",
++            {
++                "kind": "input_byte_limit",
++                "request_bytes": request_bytes,
++                "limit_bytes": 512 * 1024,
++                "request_sha256": digest(payload),
++                "request_index": self.index,
++                "progress_count": self.progress_count,
++                "admitted": False,
++            },
++        )
++        # The hard input limit rejects this candidate request. Existing
++        # CandidateFailure handling ends only this accounted opportunity.
++        # journal.finish still rejects any unresolved prior model usage.
++        raise CandidateFailure("Oversized inference request")
++
+     def _time_stop(
+         self, payload: dict[str, Any], reason: str, *, admitted: bool = False
+     ) -> None:
+--- a/ladon/v2/cycle_recovery.py
++++ b/ladon/v2/cycle_recovery.py
+@@ -12,7 +12,7 @@
+ import sqlite3
+ from typing import Any
+ 
+-from .artifacts import digest, file_sha, manifest, save
++from .artifacts import canonical, digest, file_sha, manifest, save
+ from .contracts import ConcurrentTrialSpec, TIME_ADMISSION_RESERVE_SECONDS
+ from .journal import Halt, Journal
+ from .registration import load
+@@ -75,7 +75,11 @@
+         batch = json.loads(path.read_text())
+         if (
+             batch["kind"]
+-            not in ("quota_reset_jitter", "readiness_time_boundary")
++            not in (
++                "quota_reset_jitter",
++                "readiness_time_boundary",
++                "input_byte_boundary",
++            )
+             or batch["archive"] != str(path.parent.relative_to(root))
+             or batch["study_identity"]
+             != digest(json.loads((root / "study.json").read_text()))
+@@ -130,6 +134,7 @@
+                 "quota_notification_jitter",
+                 "quota_reset_jitter",
+                 "readiness_time_boundary",
++                "input_byte_boundary",
+             )
+             and digest(requests) != value["prior_requests_sha256"]
+         )
+@@ -153,6 +158,9 @@
+             return old
+     record = json.loads((root / "study.json").read_text())
+     if record.get("protocol") == "ladon-night-1":
++        input_boundary = prepare_input_batch(root)
++        if input_boundary is not None:
++            return input_boundary
+         boundary = prepare_deadline_batch(root)
+         if boundary is not None:
+             return boundary
+@@ -245,6 +253,181 @@
+     return value
+ 
+ 
++def prepare_input_batch(root: Path) -> dict[str, Any] | None:
++    """Reconstruct a rejected input and three unadmitted collateral stops.
++
++    The oversized request remains forbidden. Its original attempt replays
++    to the same rejection and ends locally, without another model request.
++    """
++    stop = json.loads((root / "stopped.json").read_text())
++    if stop.get("reason") != "Halt: Oversized inference request":
++        return None
++    stage = stop.get("phase")
++    if stage not in ("qualification", "train", "validation"):
++        raise Halt("Input continuation requires a registered solver stage")
++    archive = root / "pre-admission-recoveries" / digest(stop)
++    if (archive / "record.json").exists():
++        recoveries(root)
++        return json.loads((archive / "record.json").read_text())
++    folder = root / stage
++    spec = load(folder)
++    if not isinstance(spec, ConcurrentTrialSpec) or spec.role != "solver":
++        raise Halt("Input continuation requires a concurrent solver")
++    reconstruction = json.loads(
++        (root / "input-boundary-reconstruction.json").read_text()
++    )
++    state = Journal(folder / "journal.sqlite3").read()
++    if any(
++        q["receipt"] is None or q["cost"] is None for q in state["requests"]
++    ):
++        raise Halt("Input continuation has unresolved admissions")
++    with sqlite3.connect(root / "allowance.sqlite3") as db:
++        if db.execute(
++            "SELECT 1 FROM requests WHERE receipt IS NULL OR cost IS NULL"
++        ).fetchone():
++            raise Halt("Shared allowance has unresolved admissions")
++    incomplete = [
++        a
++        for a in state["attempts"]
++        if a["state"] not in ("complete", "failed")
++    ]
++    if not 1 <= len(incomplete) <= 4 or any(
++        a["state"] != "censored" for a in incomplete
++    ):
++        raise Halt("Input continuation has an unexpected attempt boundary")
++    rows: list[dict[str, Any]] = []
++    triggers = 0
++    for row in incomplete:
++        requests = [q for q in state["requests"] if q["attempt"] == row["id"]]
++        index = len(requests)
++        if not 0 < index < spec.max_decisions or any(
++            e["id"] == "resume:" + row["id"] for e in state["events"]
++        ):
++            raise Halt("Input continuation has repeated or invalid admissions")
++        evidence = folder / "attempts" / row["id"]
++        failure = json.loads((evidence / "failure.json").read_text())
++        trigger = failure.get("message") == "Oversized inference request"
++        if (
++            failure.get("type") != "Halt"
++            or failure.get("message")
++            not in ("Oversized inference request", stop["reason"])
++            or sorted(p.name for p in evidence.glob("call-*.json"))
++            != [f"call-{i:04}.json" for i in range(index)]
++            or sorted(p.name for p in evidence.glob("completion-*.json"))
++            != [f"completion-{i:04}.json" for i in range(index)]
++        ):
++            raise Halt("Input continuation lacks a contiguous known prefix")
++        intent_path = evidence / f"intent-{index:04}.json"
++        native_path = evidence / f"events-{index}.jsonl"
++        if trigger:
++            triggers += 1
++            request = reconstruction["request"]
++            progress = (
++                (evidence / "worker-events.jsonl").read_text().splitlines()
++            )
++            if (
++                reconstruction.get("attempt") != row["id"]
++                or reconstruction.get("request_index") != index
++                or reconstruction.get("request_bytes")
++                != len(canonical(request).encode())
++                or reconstruction["request_bytes"] <= 512 * 1024
++                or reconstruction.get("limit_bytes") != 512 * 1024
++                or reconstruction.get("request_sha256") != digest(request)
++                or reconstruction.get("progress_count") != len(progress)
++                or reconstruction.get("worker_events_sha256")
++                != file_sha(evidence / "worker-events.jsonl")
++                or reconstruction.get("admitted") is not False
++                or reconstruction.get("fresh_inference") != 0
++                or intent_path.exists()
++                or native_path.exists()
++            ):
++                raise Halt(
++                    "Input rejection lacks an exact reconstructed boundary"
++                )
++            elapsed = max(
++                failure["elapsed_seconds"],
++                json.loads(row["result"])["elapsed_seconds"],
++            )
++        else:
++            intent = json.loads(intent_path.read_text())
++            native = [
++                json.loads(s) for s in native_path.read_text().splitlines()
++            ]
++            if (
++                intent.get("admitted") is not False
++                or intent.get("request_index") != index
++                or dispatched(native)
++            ):
++                raise Halt(
++                    "Input continuation lacks an exact unadmitted boundary"
++                )
++            request = intent["request"]
++            elapsed = max(
++                failure["elapsed_seconds"],
++                json.loads(row["result"])["elapsed_seconds"],
++                spec.cell_seconds - intent["remaining_seconds"],
++            )
++        if (
++            not 0
++            < elapsed
++            < spec.cell_seconds - TIME_ADMISSION_RESERVE_SECONDS
++        ):
++            raise Halt("Input continuation has no remaining admission time")
++        rows.append(
++            {
++                "spec_identity": spec.identity,
++                "stage": stage,
++                "attempt": row["id"],
++                "elapsed_seconds": elapsed,
++                "request": request,
++                "previous_admissions": index,
++                "prior_requests_sha256": digest(requests),
++                "expected_input_rejection": trigger,
++            }
++        )
++    if triggers != 1:
++        raise Halt(
++            "Input continuation requires one identified rejected request"
++        )
++    names: list[str] = []
++    for row in incomplete:
++        evidence = folder / "attempts" / row["id"]
++        target = archive / "attempts" / row["id"]
++        target.mkdir(parents=True)
++        for path in sorted(evidence.iterdir()):
++            if path.is_file():
++                shutil.copyfile(path, target / path.name)
++                names.append(str((target / path.name).relative_to(archive)))
++    for source, name in (
++        (folder / "journal.sqlite3", "local.sqlite3"),
++        (root / "allowance.sqlite3", "shared.sqlite3"),
++    ):
++        with (
++            sqlite3.connect(source) as original,
++            sqlite3.connect(archive / name) as dest,
++        ):
++            original.backup(dest)
++        names.append(name)
++    for name in (
++        "stopped.json",
++        "quota-state.json",
++        "input-boundary-reconstruction.json",
++    ):
++        shutil.copyfile(root / name, archive / name)
++        names.append(name)
++    value: dict[str, Any] = {
++        "kind": "input_byte_boundary",
++        "study_identity": spec.study_identity,
++        "archive": str(archive.relative_to(root)),
++        "stage": stage,
++        "attempts": rows,
++        "new_attempts": 0,
++        "files": manifest(archive, names),
++    }
++    save(archive / "record.json", value)
++    return value
++
++
+ def prepare_deadline_batch(root: Path) -> dict[str, Any] | None:
+     """Continue collateral stops after a local version-check time boundary.
+ 
+@@ -605,7 +788,11 @@
+             prefix = (
+                 "attempts/" + value["attempt"] + "/"
+                 if value.get("kind")
+-                in ("quota_reset_jitter", "readiness_time_boundary")
++                in (
++                    "quota_reset_jitter",
++                    "readiness_time_boundary",
++                    "input_byte_boundary",
++                )
+                 else ""
+             )
+             if manifest(folder, [name])[name] != value["files"][prefix + name]:
+--- a/ladon/v2/cycle_repairs.py
++++ b/ladon/v2/cycle_repairs.py
+@@ -38,7 +38,8 @@
+ 
+     The caller writes this separate record only after explicit user approval.
+     It binds one third repair to the second revision and original stop. It
+-    cannot add trials, extend deadlines, or authorize a fourth repair.
++    cannot add trials or extend deadlines. A fourth repair requires its own
++    separately bound approval record; a fifth is never authorized here.
+     """
+     path = root / "operational-extension.json"
+     if not path.exists():
+@@ -64,7 +65,36 @@
+         < window["deadline"]
+     ):
+         raise Halt("Invalid third-repair authorization amendment")
+-    return 3
++    fourth = root / "operational-extension-4.json"
++    if not fourth.exists():
++        return 3
++    value = json.loads(fourth.read_text())
++    if (
++        value.get("protocol") != "ladon-night-fourth-repair-1"
++        or value.get("study_identity") != digest(record)
++        or value.get("authorized_by") != "Guille"
++        or not isinstance(value.get("authorization"), str)
++        or not value["authorization"].strip()
++        or value.get("additional_revisions") != 1
++        or value.get("previous_revision_sha256")
++        != file_sha(root / "operational-revisions/03/revision.json")
++        or value.get("deadline") != window["deadline"]
++        or value.get("allowances_replenished") is not False
++        or type(value.get("authorized_at")) not in (int, float)
++        or not window["started_at"]
++        <= value["authorized_at"]
++        < window["deadline"]
++    ):
++        raise Halt("Invalid fourth-repair authorization amendment")
++    return 4
++
++
++def extension_path(root: Path, index: int) -> Path:
++    return root / (
++        "operational-extension.json"
++        if index == 3
++        else "operational-extension-4.json"
++    )
+ 
+ 
+ def revisions(root: Path) -> list[dict[str, Any]]:
+@@ -91,8 +121,8 @@
+             or record["allowances_replenished"] is not False
+         ):
+             raise Halt("Repair changed the registered deadline or allowance")
+-        if record["index"] == 3:
+-            path = root / "operational-extension.json"
++        if record["index"] in (3, 4):
++            path = extension_path(root, record["index"])
+             if (
+                 not path.exists()
+                 or record.get("authorization_amendment_sha256")
+@@ -100,7 +130,9 @@
+                 or json.loads(path.read_text()).get("stopped_sha256")
+                 != record["stopped_sha256"]
+             ):
+-                raise Halt("Third repair does not match its authorization")
++                raise Halt(
++                    "Additional repair does not match its authorization"
++                )
+         rows.append(record)
+     if len(rows) > repair_limit(root, study):
+         raise Halt("Operational repair allowance exhausted")
+@@ -129,12 +161,10 @@
+     ).exists():
+         raise Halt("Only a stopped batch can receive an operational repair")
+     verification = json.loads(evidence.read_text())
+-    if len(rows) == 2:
+-        extension = json.loads(
+-            (root / "operational-extension.json").read_text()
+-        )
++    if len(rows) in (2, 3):
++        extension = json.loads(extension_path(root, len(rows) + 1).read_text())
+         if extension.get("stopped_sha256") != file_sha(root / "stopped.json"):
+-            raise Halt("Third repair does not match its authorized stop")
++            raise Halt("Additional repair does not match its authorized stop")
+     current = code_identity()
+     prior = current_manifest(root, record)
+     changed = {
+@@ -193,9 +223,9 @@
+         "allowances_replenished": False,
+         "pre_admission_recovery": digest(recovery) if recovery else None,
+     }
+-    if index == 3:
++    if index in (3, 4):
+         value["authorization_amendment_sha256"] = file_sha(
+-            root / "operational-extension.json"
++            extension_path(root, index)
+         )
+     save(folder / "revision.json", value)
+     if quota is not None:
