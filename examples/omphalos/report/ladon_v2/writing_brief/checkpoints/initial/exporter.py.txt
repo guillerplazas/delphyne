@@ -1,0 +1,1168 @@
+"""Rebuild the four-section Ladon brief from existing development evidence.
+
+Both harnesses: python -m tools.reports.ladon_writing_brief [--check].
+No solver, prover, provider, benchmark loader or experiment driver is imported.
+The narrative is editable Markdown; only marked tables are regenerated.
+"""
+
+import argparse
+from collections import Counter
+import csv
+from decimal import Decimal
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as _pyplot
+import matplotlib.patches as _patches
+
+plt: Any = _pyplot
+patches: Any = _patches
+type Row = dict[str, Any]
+
+ROOT = Path(__file__).resolve().parents[2]
+DEST = ROOT / "report/ladon_v2/writing_brief"
+LADON = "report/ladon_v2/"
+ACE = "report/ace_independent_audit/"
+CAMPAIGN = "experiments/campaigns/ladon_v2/"
+REFERENCE = ACE + "writing_brief_v2/"
+INK = "#3F3F3F"
+GRAY = "#7A8795"
+TEAL = "#137D82"
+GOLD = "#BB792D"
+RUST = "#B65543"
+SOURCES = (
+    "ladon/ledger.tsv",
+    LADON + "research-continuation-20260929-r4/development-summary.json",
+    LADON + "validation-continuation-20260930/summary.json",
+    LADON + "validation-continuation-20260930/accounting-and-performance.json",
+    LADON + "validation-continuation-20260930/audited-attempts.csv",
+    LADON + "cycles-20260930/summary.json",
+    LADON + "cycles-20260930/scheduler-analysis.json",
+    LADON + "cycles-20260930/postrun-replays.json",
+    LADON + "cycles-20260930/control-variation.json",
+    LADON + "night-20261001/summary.json",
+    LADON + "night-20261001/validation-yield.json",
+    LADON + "night-20261001/operational-repairs.json",
+    LADON + "night-20261001/request-timing.json",
+    LADON + "night-20261001/provider-retry-repair/live-retry-receipts.json",
+    ACE + "fresh_cells.json",
+    ACE + "study_certification.json",
+    REFERENCE + "figure_data.json",
+    REFERENCE + "ACE-V2-evidence-review-2026-10-02.pdf",
+    REFERENCE + "style.tex",
+    REFERENCE + "layout.lua",
+    CAMPAIGN + "cycles-20260930/study.json",
+    CAMPAIGN + "night-20261001/study.json",
+    CAMPAIGN + "research-continuation-20260929-r4/study.json",
+    "docs/ladon_v2_audit.md",
+    "docs/ladon_cycles.md",
+    "docs/ladon_night_20261001.md",
+    "ladon/v2/candidates.py",
+    "ladon/v2/contracts.py",
+    "ladon/v2/sandbox.py",
+    "ladon/v2/verifier.py",
+    "ladon/v2/worker.py",
+    "ladon/v2/journal.py",
+)
+
+
+def sha(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read(name: str) -> Any:
+    if name not in SOURCES:
+        raise ValueError(
+            f"Source is outside the explicit evidence list: {name}"
+        )
+    return json.loads((ROOT / name).read_text())
+
+
+def equal(actual: float, expected: float, label: str) -> None:
+    if not math.isclose(actual, expected, rel_tol=1e-10, abs_tol=1e-9):
+        raise ValueError(f"Evidence does not reconcile: {label}")
+
+
+def total(values: list[Any]) -> float:
+    return float(sum((Decimal(str(x)) for x in values), Decimal(0)))
+
+
+def panel(rows: list[Row], expected: int) -> Row:
+    keys = {(r["problem"], int(r["replicate"])) for r in rows}
+    if len(rows) != expected or len(keys) != expected:
+        raise ValueError("Incomplete or duplicated panel")
+    exact = all(
+        r["state"] == "complete" and r["cost"] is not None for r in rows
+    )
+    return {
+        "n": expected,
+        "solves": sum(bool(r["qualified"]) for r in rows),
+        "cost": total([r["cost"] for r in rows]) if exact else None,
+        "states": dict(Counter(r["state"] for r in rows)),
+    }
+
+
+def comparison_panels(raw: Row) -> Row:
+    if not raw["complete"]:
+        raise ValueError("A cost comparison needs complete receipts")
+    return {
+        "control": {
+            "n": raw["cells"],
+            "solves": raw["solved_a"],
+            "cost": raw["cost_a"],
+        },
+        "candidate": {
+            "n": raw["cells"],
+            "solves": raw["solved_b"],
+            "cost": raw["cost_b"],
+        },
+        "ratio": raw["cost_ratio"],
+        "ci90": raw["cost_ratio_ci90"],
+        "decision": raw["practical"]["decision"],
+        "coverage_p": raw["p_two_sided"],
+        "cost_p": raw["p_cost_two_sided"],
+    }
+
+
+def collect() -> Row:
+    """Reconcile the displayed results and preserve nonoverlapping units."""
+    legacy = list(csv.DictReader((ROOT / SOURCES[0]).open(), delimiter="\t"))
+    if len(legacy) != 9 or len({r["night"] for r in legacy}) != 5:
+        raise ValueError("The fixed legacy census changed")
+    if Counter(r["outcome"] for r in legacy) != {"INSPECT": 7, "DISCARD": 2}:
+        raise ValueError("Legacy outcomes changed")
+    if sum(r["rule"] == "analysis" for r in legacy) != 6:
+        raise ValueError("Legacy analysis count changed")
+
+    original = read(SOURCES[1])
+    continuation = read(SOURCES[2])
+    accounting = read(SOURCES[3])
+    with (ROOT / SOURCES[4]).open() as stream:
+        original_validation = list(csv.DictReader(stream))
+    cycles = read(SOURCES[5])
+    scheduler = read(SOURCES[6])
+    cycle_replays = read(SOURCES[7])
+    night = read(SOURCES[9])
+    night_yield = read(SOURCES[10])
+    repairs = read(SOURCES[11])
+    retries = read(SOURCES[13])
+    cells: list[Row] = []
+    for r in original["cells"]:
+        if r["stage"] == "validation":
+            continue  # Replaced by the final 240-row continuation export.
+        cells.append(
+            dict(
+                study="original",
+                phase=r["stage"],
+                arm=r["arm"],
+                problem=r["problem"],
+                replicate=r["replicate"],
+                state=r["state"],
+                qualified=r["qualified_solve"],
+                cost=r["cost"],
+                requests=r["requests"],
+            )
+        )
+    for r in original_validation:
+        cells.append(
+            dict(
+                study="original",
+                phase="validation",
+                arm=r["arm"],
+                problem=r["problem"],
+                replicate=int(r["replicate"]),
+                state=r["state"],
+                qualified=r["qualified_solve"] == "True",
+                cost=float(r["cost"]) if r["cost"] else None,
+                requests=int(r["requests"]),
+            )
+        )
+    for study, rows, qualified in (
+        ("cycles", cycles["attempts"], "qualified_solve"),
+        ("night", night["attempts"], "qualified"),
+    ):
+        for r in rows:
+            if r["stage"].startswith("proposals/"):
+                continue
+            cells.append(
+                dict(
+                    study=study,
+                    phase=r["stage"],
+                    arm=r["arm"],
+                    problem=r["problem"],
+                    replicate=r["replicate"],
+                    state=r["state"],
+                    qualified=r[qualified],
+                    cost=r["known_cost"],
+                    requests=r["requests"],
+                )
+            )
+    keys = {
+        tuple(r[k] for k in ("study", "phase", "arm", "problem", "replicate"))
+        for r in cells
+    }
+    if len(cells) != 896 or len(keys) != 896:
+        raise ValueError(
+            "Solver census has duplicate or missing opportunities"
+        )
+    if Counter(r["study"] for r in cells) != {
+        "original": 492,
+        "cycles": 104,
+        "night": 300,
+    }:
+        raise ValueError("Study denominators differ")
+    if Counter(r["state"] for r in cells) != {
+        "complete": 879,
+        "censored": 15,
+        "failed": 2,
+    }:
+        raise ValueError("Consumed failures were lost")
+    equal(
+        original["new_total"]["recorded_cost_lower_bound"]
+        + accounting["fresh_known_cost_lower_bound"],
+        continuation["normalized_cost_lower_bound"],
+        "inherited costs counted once",
+    )
+    if (
+        original["new_total"]["requests"] + accounting["fresh_requests"]
+        != 7592
+    ):
+        raise ValueError("Request inheritance changed")
+    if original["new_research"]["requests"] != 8:
+        raise ValueError("Original research denominator changed")
+    if original["productivity"]["mechanism_valid"] != 7:
+        raise ValueError("Original retained proposal count changed")
+    if not all(i["gates"]["eligible"] for i in cycles["ideas"]):
+        raise ValueError("A cycle proposal failed its gates")
+    if cycles["research_requests"] != 3 or night["research_requests"] != 2:
+        raise ValueError("Fresh proposal counts changed")
+    if any(
+        not night["training_comparisons"][k]["exposure_eligible"]
+        for k in ("h109_earlier", "h127_earlier")
+    ):
+        raise ValueError("Night training mechanism exposure changed")
+
+    census = [
+        dict(
+            study="Original study (Sep 28–Oct 1)",
+            phases=[12, 240, 240],
+            attempts=492,
+            research=8,
+            cost=continuation["normalized_cost_lower_bound"],
+            unknown=continuation["unknown_cost_requests"],
+            admissions=continuation["logical_study_admissions"],
+        ),
+        dict(
+            study="Three cycles (Sep 30)",
+            phases=[24, 48, 32],
+            attempts=cycles["solver_attempts"],
+            research=cycles["research_requests"],
+            cost=cycles["normalized_cost_lower_bound"],
+            unknown=cycles["terminal_unknown_receipts"],
+            admissions=cycles["admissions"],
+        ),
+        dict(
+            study="Night (Oct 1–2)",
+            phases=[12, 48, 240],
+            attempts=night["solver_attempts"],
+            research=night["research_requests"],
+            cost=night["known_cost_lower_bound"],
+            unknown=night["unknown_receipts"],
+            admissions=night["admissions"],
+        ),
+    ]
+    validation: list[Row] = []
+    for arm, label in (
+        ("control", "Control"),
+        ("h109_p1", "History removal"),
+        ("saved_64", "Single-goal closer reuse"),
+    ):
+        p = panel(
+            [
+                r
+                for r in cells
+                if r["study"] == "original"
+                and r["phase"] == "validation"
+                and r["arm"] == arm
+            ],
+            80,
+        )
+        recorded = accounting["by_arm"][arm]
+        if p["solves"] != recorded["qualified_solves"]:
+            raise ValueError("Original validation proof count differs")
+        validation.append(
+            dict(
+                panel="Original",
+                arm=label,
+                **p,
+                lower_bound=recorded["known_cost_lower_bound"],
+                unknown=recorded["unknown_requests"],
+            )
+        )
+    for arm, label in (
+        ("control", "Control"),
+        ("h109_existing", "Existing history removal"),
+        ("h127_existing", "Existing submission rule"),
+    ):
+        p = panel(
+            [
+                r
+                for r in cells
+                if r["study"] == "night"
+                and r["phase"] == "validation"
+                and r["arm"] == arm
+            ],
+            80,
+        )
+        rows = [
+            r
+            for r in night["attempts"]
+            if r["stage"] == "validation" and r["arm"] == arm
+        ]
+        validation.append(
+            dict(
+                panel="Oct 1",
+                arm=label,
+                **p,
+                lower_bound=total([r["known_cost_lower_bound"] for r in rows]),
+                unknown=sum(r["unknown_receipts"] for r in rows),
+            )
+        )
+    if sum(p["solves"] for p in validation[3:]) != 127:
+        raise ValueError("Night validation yield differs")
+    if len(night_yield["rows"]) != 3:
+        raise ValueError("Night validation export changed")
+    for computed, recorded in zip(
+        validation[3:], night_yield["rows"], strict=True
+    ):
+        equal(
+            computed["lower_bound"],
+            recorded["known_cost_lower_bound"],
+            "night validation cost",
+        )
+        if (
+            computed["solves"] != recorded["qualified_proofs"]
+            or computed["unknown"] != recorded["unknown_cost_cells"]
+            or any(
+                computed["states"].get(state, 0) != recorded[state]
+                for state in ("complete", "censored", "failed")
+            )
+        ):
+            raise ValueError("Night validation state or proof export differs")
+
+    cycle_submission = next(i for i in cycles["ideas"] if i["hint"] == 127)
+    candidates = {
+        "submission_six": comparison_panels(cycle_submission["validation"]),
+        "submission_three": comparison_panels(
+            night["training_comparisons"]["h127_earlier"]
+        ),
+        "history_earlier": comparison_panels(
+            night["training_comparisons"]["h109_earlier"]
+        ),
+    }
+    for arm in ("control", "candidate"):
+        p = panel(
+            [
+                r
+                for r in cells
+                if r["study"] == "cycles"
+                and r["phase"] == "cycle-2/validation"
+                and r["arm"] == arm
+            ],
+            8,
+        )
+        q = candidates["submission_six"][arm]
+        equal(p["cost"], q["cost"], f"cycle submission cost {arm}")
+        if p["solves"] != q["solves"]:
+            raise ValueError("Cycle submission proofs differ")
+    for arm, key in (
+        ("h109_earlier", "history_earlier"),
+        ("h127_earlier", "submission_three"),
+    ):
+        for name, arm_id in (("control", "control"), ("candidate", arm)):
+            p = panel(
+                [
+                    r
+                    for r in cells
+                    if r["study"] == "night"
+                    and r["phase"] == "train"
+                    and r["arm"] == arm_id
+                ],
+                16,
+            )
+            q = candidates[key][name]
+            equal(p["cost"], q["cost"], f"training cost {arm_id}")
+            if p["solves"] != q["solves"]:
+                raise ValueError("Training proofs differ")
+
+    fresh = read(ACE + "fresh_cells.json")
+    ace_rows = [
+        r
+        for r in fresh
+        if r["stage"] == "validation" and r["arm"] in ("B0", "A0")
+    ]
+    certification = read(ACE + "study_certification.json")
+    proof_cells = {
+        cell
+        for c in certification["independent_kernel_checks"]
+        if c["passed"]
+        for cell in c["cells"]
+    }
+    if not certification["passed"] or len(ace_rows) != 160:
+        raise ValueError("ACE certification or baseline scope differs")
+    completion: Row = {}
+    for arm, label in (
+        ("B0", "Plain checking"),
+        ("A0", "Automatic completion"),
+    ):
+        rows = [r for r in ace_rows if r["arm"] == arm]
+        keys = {(r["theorem"], r["seed"]) for r in rows}
+        theorems = {r["theorem"] for r in rows}
+        if (
+            len(rows) != 80
+            or len(theorems) != 40
+            or keys != {(t, seed) for t in theorems for seed in (0, 1)}
+        ):
+            raise ValueError("ACE panel is incomplete")
+        if any(
+            not r["exact_cost"]
+            or (r["solved"] and r["cell"] not in proof_cells)
+            for r in rows
+        ):
+            raise ValueError("Uncertified proof or unknown ACE cost")
+        for r in rows:
+            equal(r["costs"]["price"], r["ledger"]["cost"], "ACE ledger cost")
+            cells.append(
+                dict(
+                    study="completion_audit",
+                    phase="validation",
+                    arm=arm,
+                    problem=r["theorem"],
+                    replicate=r["seed"],
+                    state="complete",
+                    qualified=r["solved"],
+                    cost=r["costs"]["price"],
+                    requests=r["counts"]["requests"],
+                )
+            )
+        completion[arm] = dict(
+            label=label,
+            n=80,
+            solves=sum(r["solved"] for r in rows),
+            cost=total([r["costs"]["price"] for r in rows]),
+            replicates=[
+                sum(r["solved"] for r in rows if r["seed"] == seed)
+                for seed in (0, 1)
+            ],
+        )
+    reference = read(REFERENCE + "figure_data.json")
+    for arm in ("B0", "A0"):
+        ref = reference["panels"][f"validation/{arm}/0.10"]
+        equal(completion[arm]["cost"], ref["cost"], "reference baseline cost")
+        if completion[arm]["solves"] != ref["solves"]:
+            raise ValueError("Reference proof count differs")
+    completion["uncertainty"] = reference["uncertainty"]["checker"]
+    if (
+        cycle_replays["passed_trajectories"] != 339
+        or cycle_replays["trajectories"] != 340
+    ):
+        raise ValueError("Cycle/validation replay audit changed")
+    if (
+        night["replays"]["passed_trajectories"] != 286
+        or night["replays"]["not_run"]
+    ):
+        raise ValueError("Night replay audit changed")
+    if (
+        not retries["all_authoritative"]
+        or retries["requests_with_retry_notices"] != 39
+    ):
+        raise ValueError("Retry evidence differs")
+    repair_hours = (
+        total([r["seconds_until_continuation"] for r in repairs["repairs"]])
+        / 3600
+    )
+    for workers in ("1", "4"):
+        profile = scheduler["profiles"][workers]
+        equal(
+            profile["attempts_per_active_hour"],
+            profile["attempts"] / profile["active_wall_seconds"] * 3600,
+            "qualification throughput",
+        )
+    equal(
+        scheduler["speedup"],
+        scheduler["profiles"]["4"]["attempts_per_active_hour"]
+        / scheduler["profiles"]["1"]["attempts_per_active_hour"],
+        "qualification throughput ratio",
+    )
+    for name in (
+        "cycles-20260930",
+        "night-20261001",
+        "research-continuation-20260929-r4",
+    ):
+        spec = read(CAMPAIGN + name + "/study.json")
+        if (
+            spec["solver_model"],
+            spec["solver_effort"],
+            spec["research_model"],
+            spec["research_effort"],
+        ) != ("gpt-5.6-luna", "medium", "gpt-6-astra", "high"):
+            raise ValueError("Registered models differ")
+    return dict(
+        fresh_model_calls=0,
+        fresh_prover_calls=0,
+        scope="Selected Ladon studies and the independent completion comparison; development evidence only",
+        legacy=dict(
+            nights=5,
+            entries=9,
+            analyses=6,
+            benchmarks=3,
+            outcomes={"INSPECT": 7, "DISCARD": 2},
+        ),
+        census=census,
+        solver_attempts=896,
+        research_requests=13,
+        valid_fresh_implementations=12,
+        cells=cells,
+        validation=validation,
+        candidates=candidates,
+        completion=completion,
+        scheduler=scheduler["profiles"],
+        speedup=scheduler["speedup"],
+        night_wall_hours=night["elapsed_live_seconds"] / 3600,
+        night_repair_hours=repair_hours,
+        night_repairs=len(repairs["repairs"]),
+        retries={
+            k: retries[k]
+            for k in (
+                "requests_with_retry_notices",
+                "retry_notices",
+                "all_authoritative",
+            )
+        },
+        replays=[
+            dict(label="September 30 cycles", passed=104, failed=0, total=104),
+            dict(
+                label="Original study: validation",
+                passed=235,
+                failed=1,
+                total=236,
+            ),
+            dict(label="October 1 night", passed=286, failed=3, total=289),
+        ],
+        microbenchmark=original["microbenchmark"],
+        input_hashes={name: sha(ROOT / name) for name in SOURCES},
+    )
+
+
+def table(headers: list[str], rows: list[list[str]]) -> str:
+    return "\n".join(
+        "| " + " | ".join(row) + " |"
+        for row in [headers, ["---"] * len(headers), *rows]
+    )
+
+
+def tables(data: Row) -> dict[str, str]:
+    census = table(
+        ["Study", "Attempts (Q / T / V)", "Research", "Known $", "Unknown"],
+        [
+            [
+                r["study"],
+                f"{r['attempts']} ({' / '.join(map(str, r['phases']))})",
+                str(r["research"]),
+                ("≥" if r["unknown"] else "") + f"{r['cost']:.3f}",
+                str(r["unknown"]),
+            ]
+            for r in data["census"]
+        ],
+    )
+    validation = table(
+        ["Panel", "Method", "Proofs / 80 (%)", "Known $", "Unknown"],
+        [
+            [
+                r["panel"],
+                r["arm"],
+                f"{r['solves']}/80 ({100 * r['solves'] / 80:.1f}%)",
+                ("≥" if r["unknown"] else "") + f"{r['lower_bound']:.3f}",
+                str(r["unknown"]),
+            ]
+            for r in data["validation"]
+        ],
+    )
+    replay = table(
+        ["Audit scope", "Exact", "Mismatched", "Unrun"],
+        [
+            [r["label"], f"{r['passed']}/{r['total']}", str(r["failed"]), "0"]
+            for r in data["replays"]
+        ],
+    )
+    b = data["completion"]["B0"]
+    completion = table(
+        [
+            "Setting",
+            "Proofs (%)",
+            "Cost ($)",
+            "$ / proof",
+            "Coverage Δ (%)",
+            "Saved (%)",
+        ],
+        [
+            [
+                p["label"],
+                f"{p['solves']}/80 ({100 * p['solves'] / 80:.1f}%)",
+                f"{p['cost']:.3f}",
+                f"{p['cost'] / p['solves']:.4f}",
+                f"{100 * (p['solves'] / b['solves'] - 1):+.1f}",
+                f"{100 * (1 - p['cost'] / b['cost']):+.1f}",
+            ]
+            for p in [b, data["completion"]["A0"]]
+        ],
+    )
+    rows: list[list[str]] = []
+    for key, label, decision in (
+        ("submission_six", "Six-tool submission · validation", "Inconclusive"),
+        (
+            "submission_three",
+            "Three-tool submission · training",
+            "Keep for review",
+        ),
+        (
+            "history_earlier",
+            "Earlier history removal · training",
+            "Inconclusive",
+        ),
+    ):
+        p = data["candidates"][key]
+        a, b = p["control"], p["candidate"]
+        rows.append(
+            [
+                label,
+                f"{a['solves']} → {b['solves']} / {a['n']}",
+                f"{p['ratio']:.3f} [{p['ci90'][0]:.3f}, {p['ci90'][1]:.3f}]",
+                decision,
+            ]
+        )
+    return dict(
+        census=census,
+        validation=validation,
+        replay=replay,
+        completion=completion,
+        candidates=table(
+            [
+                "Candidate and panel",
+                "Proofs: control → candidate",
+                "Cost ratio (90% CI)",
+                "Practical decision",
+            ],
+            rows,
+        ),
+    )
+
+
+def refresh_tables(data: Row, check: bool) -> None:
+    path = DEST / "report.md"
+    original = path.read_text()
+    result = original
+    for name, body in tables(data).items():
+        pattern = rf"<!-- report-table: {re.escape(name)} -->.*?<!-- /report-table -->"
+        replacement = f"<!-- report-table: {name} -->\n\n{body}\n\n<!-- /report-table -->"
+        result, count = re.subn(
+            pattern, lambda _: replacement, result, flags=re.S
+        )
+        if count != 1:
+            raise ValueError(f"Expected one table marker: {name}")
+    if len(re.findall(r"^# [1-4] ", result, re.M)) != 4:
+        raise ValueError("The brief must have exactly four main sections")
+    if check and result != original:
+        raise ValueError("Generated tables need refreshing")
+    if not check:
+        path.write_text(result)
+
+
+def style() -> None:
+    plt.rcParams.update(
+        {
+            "font.family": "Caladea",
+            "font.size": 10,
+            "text.color": INK,
+            "axes.labelcolor": INK,
+            "axes.titlecolor": "#000000",
+            "xtick.color": INK,
+            "ytick.color": INK,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.spines.left": False,
+            "axes.edgecolor": "#D5DCE1",
+            "svg.fonttype": "none",
+            "pdf.fonttype": 42,
+            "text.parse_math": False,
+        }
+    )
+
+
+def export(fig: Any, name: str) -> None:
+    for extension in ("png", "svg", "pdf"):
+        path = DEST / "figures" / f"{name}.{extension}"
+        fig.savefig(path, dpi=220, facecolor="white", bbox_inches="tight")
+        if extension == "svg":
+            path.write_text(
+                "\n".join(
+                    line.rstrip() for line in path.read_text().splitlines()
+                )
+                + "\n"
+            )
+    plt.close(fig)
+
+
+def box(
+    ax: Any, x: float, y: float, title: str, body: str, accent: bool = False
+) -> None:
+    w, h = 0.285, 0.255
+    ax.add_patch(
+        patches.FancyBboxPatch(
+            (x, y),
+            w,
+            h,
+            boxstyle="round,pad=0.006,rounding_size=0.012",
+            facecolor="#EDF5F5" if accent else "#F5F5F5",
+            edgecolor=TEAL if accent else "#939393",
+            linewidth=0.8,
+        )
+    )
+    ax.text(
+        x + w / 2,
+        y + h * 0.72,
+        title,
+        ha="center",
+        va="center",
+        weight="bold",
+        fontsize=10,
+        color="black",
+    )
+    ax.text(
+        x + w / 2,
+        y + h * 0.31,
+        body,
+        ha="center",
+        va="center",
+        fontsize=9,
+        linespacing=1.15,
+    )
+
+
+def flow_arrow(
+    ax: Any, start: tuple[float, float], end: tuple[float, float]
+) -> None:
+    ax.annotate(
+        "",
+        xy=end,
+        xytext=start,
+        arrowprops=dict(arrowstyle="->", color=GRAY, linewidth=1.3),
+    )
+
+
+def research_flow() -> None:
+    fig, ax = plt.subplots(figsize=(7.4, 2.35))
+    ax.set(xlim=(0, 1), ylim=(0, 1))
+    ax.axis("off")
+    box(ax, 0.015, 0.66, "1 Hint", "Question and allowed change")
+    box(ax, 0.355, 0.66, "2 Researcher", "Structured source edits", True)
+    box(ax, 0.695, 0.66, "3 Local gates", "Scope · correctness · behavior")
+    box(
+        ax,
+        0.695,
+        0.22,
+        "4 Matched trials",
+        "Control + candidate\nDelphyne solver and Rocq",
+        True,
+    )
+    box(
+        ax,
+        0.355,
+        0.22,
+        "5 Evidence",
+        "Proof certificates · receipts\nCost · coverage · replay",
+    )
+    box(
+        ax,
+        0.015,
+        0.22,
+        "6 Review",
+        "Retain patch and result\nHuman decides promotion",
+    )
+    flow_arrow(ax, (0.303, 0.787), (0.345, 0.787))
+    flow_arrow(ax, (0.644, 0.787), (0.685, 0.787))
+    flow_arrow(ax, (0.837, 0.651), (0.837, 0.485))
+    flow_arrow(ax, (0.689, 0.347), (0.651, 0.347))
+    flow_arrow(ax, (0.346, 0.347), (0.307, 0.347))
+    ax.text(
+        0.5,
+        0.065,
+        "Trusted controller: frozen panels, budgets and evaluator",
+        ha="center",
+        fontsize=9,
+    )
+    export(fig, "research_flow")
+
+
+def execution_figure(data: Row) -> None:
+    fig, axes = plt.subplots(
+        1, 2, figsize=(7.4, 2.25), gridspec_kw={"width_ratios": [1, 1.3]}
+    )
+    fig.subplots_adjust(
+        left=0.11, right=0.98, bottom=0.25, top=0.80, wspace=0.55
+    )
+    ax = axes[0]
+    ax.set_title(
+        "Qualification · same panel", loc="left", weight="bold", fontsize=11
+    )
+    values = [
+        data["scheduler"][s]["attempts_per_active_hour"] for s in ("1", "4")
+    ]
+    ax.plot(values, [1, 0], color="#D5DCE1", linewidth=1)
+    for y, v, color in zip([1, 0], values, [GRAY, TEAL]):
+        ax.plot(v, y, "o", color=color, markersize=7)
+        ax.text(v + 1.5, y, f"{v:.2f}", va="center", fontsize=9, color=color)
+    ax.set(
+        xlim=(0, 55),
+        ylim=(-0.65, 1.65),
+        yticks=[0, 1],
+        yticklabels=["4 workers", "1 worker"],
+        xlabel="Attempts / active hour",
+    )
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", alpha=0.15)
+    ax = axes[1]
+    ax.set_title(
+        "October 1 night · wall time", loc="left", weight="bold", fontsize=11
+    )
+    repair, wall = data["night_repair_hours"], data["night_wall_hours"]
+    ax.plot(
+        [0, repair], [0, 0], color=GOLD, linewidth=13, solid_capstyle="butt"
+    )
+    ax.plot(
+        [repair, wall], [0, 0], color=GRAY, linewidth=13, solid_capstyle="butt"
+    )
+    ax.text(
+        repair / 2,
+        0.29,
+        f"Stop → resumption\n{repair:.2f} h",
+        ha="center",
+        fontsize=9,
+        color=GOLD,
+    )
+    ax.text(
+        (repair + wall) / 2,
+        0.29,
+        f"Other elapsed\n{wall - repair:.2f} h",
+        ha="center",
+        fontsize=9,
+    )
+    ax.set(
+        xlim=(0, 13.8),
+        ylim=(-0.75, 1.15),
+        yticks=[],
+        xlabel="Hours; interval totals",
+    )
+    ax.set_xticks([0, 4, 8, 12])
+    ax.grid(axis="x", alpha=0.15)
+    export(fig, "execution")
+
+
+def dot(
+    ax: Any,
+    p: Row,
+    label: str,
+    color: str,
+    offset: tuple[float, float],
+    marker: str = "o",
+) -> None:
+    x, y = p["cost"], 100 * p["solves"] / p["n"]
+    ax.plot(
+        x, y, marker, color=color, markersize=7, linestyle="none", zorder=4
+    )
+    ax.annotate(
+        label,
+        (x, y),
+        xytext=offset,
+        textcoords="offset points",
+        fontsize=8.5,
+        color=color,
+        ha="right" if offset[0] < 0 else "left",
+        va="top" if offset[1] < 0 else "bottom",
+    )
+
+
+def cost_arrow(ax: Any, a: Row, b: Row, color: str) -> None:
+    ax.annotate(
+        "",
+        xy=(b["cost"], 100 * b["solves"] / b["n"]),
+        xytext=(a["cost"], 100 * a["solves"] / a["n"]),
+        arrowprops=dict(
+            arrowstyle="->", color=color, linewidth=1.3, shrinkA=7, shrinkB=7
+        ),
+    )
+
+
+def completion_figure(data: Row) -> None:
+    fig, ax = plt.subplots(figsize=(7.4, 2.2))
+    fig.subplots_adjust(left=0.10, right=0.97, bottom=0.24, top=0.81)
+    ax.set_title(
+        "Validation · both agents are non-ACE",
+        loc="left",
+        weight="bold",
+        fontsize=11,
+    )
+    ax.set(
+        xlim=(1.64, 2.03),
+        ylim=(57, 76),
+        xlabel="Total API inference cost ($)",
+        ylabel="Proofs (% of 80 attempts)",
+    )
+    ax.grid(alpha=0.15)
+    ax.tick_params(axis="y", length=0)
+    b, a = data["completion"]["B0"], data["completion"]["A0"]
+    dot(ax, b, "Plain checking", GRAY, (9, 7), "s")
+    dot(ax, a, "Automatic completion", TEAL, (9, 7))
+    cost_arrow(ax, b, a, GRAY)
+    ax.text(
+        1.68, 59, "More proofs, lower observed cost", color=TEAL, fontsize=9
+    )
+    export(fig, "completion")
+
+
+def candidate_figure(data: Row) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.4))
+    fig.subplots_adjust(
+        left=0.09, right=0.98, bottom=0.25, top=0.80, wspace=0.40
+    )
+    ax = axes[0]
+    p = data["candidates"]["submission_six"]
+    ax.set_title(
+        "Six-tool rule · validation", loc="left", weight="bold", fontsize=11
+    )
+    a, b = p["control"], p["candidate"]
+    low, high = b["cost"] * 0.80, a["cost"] * 1.15
+    ax.set(
+        xlim=(low, high),
+        ylim=(81, 95),
+        xlabel="Normalized inference cost ($)",
+        ylabel="Proofs (% of 8 attempts)",
+    )
+    dot(ax, a, "Control", GRAY, (5, -12), "s")
+    dot(ax, b, "Submission", TEAL, (-5, 10), "D")
+    cost_arrow(ax, a, b, TEAL)
+    ax = axes[1]
+    p = data["candidates"]["submission_three"]
+    h = data["candidates"]["history_earlier"]["candidate"]
+    ax.set_title(
+        "Earlier triggers · training", loc="left", weight="bold", fontsize=11
+    )
+    ax.set(
+        xlim=(0.645, 0.80),
+        ylim=(39, 63),
+        xlabel="Normalized inference cost ($)",
+        ylabel="Proofs (% of 16 attempts)",
+    )
+    dot(ax, p["control"], "Control", GRAY, (7, -13), "s")
+    dot(ax, p["candidate"], "Submission", TEAL, (7, 8), "D")
+    dot(ax, h, "History", GOLD, (-4, 8))
+    cost_arrow(ax, p["control"], p["candidate"], TEAL)
+    cost_arrow(ax, p["control"], h, GOLD)
+    for ax in axes:
+        ax.grid(alpha=0.15)
+        ax.tick_params(axis="y", length=0)
+    export(fig, "candidates")
+
+
+def sources_document(data: Row) -> str:
+    return (
+        """# Ladon brief: evidence and reproduction
+
+The PDF has four sections. This source index is separate from its narrative.
+All amounts, counts and plotted coordinates are exported in figure_data.json.
+cells.csv contains 896 unique Ladon solver opportunities and the 160 separate
+API baseline attempts used for automatic completion. It contains no new runs.
+
+## Accounting boundaries
+
+- Original study: 12 qualification + 240 training + 240 validation = 492.
+  The R4 report supplies qualification/training; the final continuation's
+  audited CSV replaces its partial validation snapshot. Inherited admissions
+  are counted once: 4,091 + 3,501 = 7,592. Its cost includes four diagnostic
+  requests. Earlier pilot costs, historical patch preparation and the three
+  previous output-control diagnostics are outside this row.
+- Three cycles: 24 qualification + 48 training + 32 validation = 104.
+  The unrun final 16-cell validation allowance is not an executed experiment.
+- October 1 night: 12 qualification + 48 training + 240 validation = 300.
+  Two research requests are excluded from the solver denominator.
+- Combined selected scope: 896 solver opportunities, 879 complete,
+  15 censored and two failed; thirteen research requests and twelve accepted
+  implementations. These are repeated uses of development problems.
+- Normalized login costs and API charges are different resources. All quoted
+  costs include unsuccessful attempts within their stated scope. A missing
+  receipt is never imputed. A lower-bound cost cannot produce a saving claim.
+- The replay audit rows cover 104 cycle attempts, 236 completed original
+  validation attempts and 289 completed night attempts. They do not claim
+  complete replays for all 896 opportunities. Four mismatches remain.
+
+## Interpretation
+
+The original ideas were supplied to the researcher. Proposal authorship,
+mechanism activation, practical retention, statistical support and default
+promotion are separate claims. An inactive mechanism earns no attribution
+for a cheaper stochastic trajectory. None of the recent candidates is promoted.
+The chapter's relative coverage change is (candidate/control - 1) × 100;
+spending saved is (1 - candidate/control) × 100. Coverage percentage points
+are explicitly named. Cost intervals use the archived analysis, unchanged.
+
+The automatic-completion comparison is B0 versus A0 from the independent
+ACE audit. It contains forty validationX theorems, two draws and the same
+core tools. Checker assistance and its instructions change together. Costs
+are the audit's reconstructed cache-write-aware API fees. Each selected
+successful cell belongs to its independent kernel certificate. The exporter
+reconciles all 160 cell costs against their saved ledgers and the reference
+report. These are reused empirical model runs, not new repetitions.
+
+The October 1 fresh finalist has training evidence only. Existing candidates
+were ported onto the night's common control. Cross-campaign differences are
+not paired effects. The qualified serial/four-worker profile uses independent
+stochastic trajectories. The wall-time figure partitions recorded stop-to-
+first-resumption intervals from other elapsed time; the latter is not a CPU
+or provider-service measurement. Engineering supervision is not in model cost.
+
+## Provenance and reference style
+
+The original repository comparison uses Karpathy's program.md at commit
+228791fb499afffb54b46200aca536f79142f117:
+https://github.com/karpathy/autoresearch/blob/228791fb499afffb54b46200aca536f79142f117/program.md
+Its five-minute training loop, editable train.py, fixed prepare.py and scalar
+keep/revert rule were checked against the primary source on October 2, 2026.
+
+The early informal AutoResearch origin of automatic completion is supplied
+by Guille and recorded in the requested ACE evidence-review PDF. It is not
+inferred from a named Ladon commit. Predecessor implementations:
+https://github.com/LLM4Rocq/rocq-mcp/commit/c27b9e2f9c5fd59db8be41638e8a38f8d6ac0f6f
+https://github.com/LLM4Rocq/rocq-skills/blob/11cbe8807e6e572530bd56905e65b6861ec47dd3/plugins/rocq/skills/rocq/references/compiler-guided-repair.md
+
+The presentation follows ACE-V2-evidence-review-2026-10-02.pdf: Caladea,
+dark-gray prose, bold black conclusions, restrained gray/teal figures,
+configuration boxes and tables next to their plots. style.tex and layout.lua
+are copied from that report; neither the ACE report nor any experiment is
+modified. No testX list, statement, result or protected challenge is opened.
+The reference figure-data file contains previously authorized composition
+counts; this exporter only uses its completion panels and cost uncertainty.
+
+## Source hashes
+
+Paths are relative to examples/omphalos. source_manifest.json pins every
+input below. Rebuilds refuse drift and preserve the manually edited prose.
+
+"""
+        + "\n".join(
+            f"- `{name}` — `{digest}`"
+            for name, digest in data["input_hashes"].items()
+        )
+        + "\n"
+    )
+
+
+def cell_export(rows: list[Row]) -> str:
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        stream, fieldnames=list(rows[0]), lineterminator="\n"
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    return stream.getvalue()
+
+
+def run() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    data = collect()
+    manifest = DEST / "source_manifest.json"
+    if manifest.exists():
+        previous = json.loads(manifest.read_text())
+        if previous != data["input_hashes"]:
+            raise ValueError(
+                "Pinned evidence changed; review before updating the brief"
+            )
+    elif args.check:
+        raise ValueError("Build the report before checking its output")
+    refresh_tables(data, args.check)
+    if args.check:
+        exported = json.loads((DEST / "figure_data.json").read_text())
+        expected = {k: v for k, v in data.items() if k != "cells"}
+        if exported != expected:
+            raise ValueError("Exported numerical evidence differs")
+        if (DEST / "cells.csv").read_text() != cell_export(data["cells"]):
+            raise ValueError("Cell export differs from its source attempts")
+        if (DEST / "sources.md").read_text() != sources_document(data):
+            raise ValueError("The source index needs refreshing")
+        for name in ("style.tex", "layout.lua"):
+            if sha(DEST / name) != data["input_hashes"][REFERENCE + name]:
+                raise ValueError("The reference presentation changed")
+        print(
+            "Evidence reconciled: 896 Ladon opportunities + 160 completion attempts; four sections; no model/prover calls."
+        )
+        return
+    manifest.write_text(
+        json.dumps(data["input_hashes"], indent=2, sort_keys=True) + "\n"
+    )
+    (DEST / "sources.md").write_text(sources_document(data))
+    (DEST / "cells.csv").write_text(cell_export(data.pop("cells")))
+    (DEST / "figure_data.json").write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n"
+    )
+    style()
+    research_flow()
+    execution_figure(data)
+    completion_figure(data)
+    candidate_figure(data)
+    command = [
+        "pandoc",
+        "report.md",
+        "--from=markdown-tex_math_dollars",
+        "-o",
+        "report.pdf",
+        "--pdf-engine=xelatex",
+        "--lua-filter=layout.lua",
+        "--include-in-header=style.tex",
+        "-V",
+        "papersize:a4",
+        "-V",
+        "geometry:margin=0.65in",
+        "-V",
+        "fontsize=10pt",
+        "-V",
+        "mainfont:Caladea",
+        "-V",
+        "monofont:DejaVu Sans Mono",
+        "-V",
+        "colorlinks:true",
+    ]
+    result = subprocess.run(command, cwd=DEST, text=True, capture_output=True)
+    (DEST / "build.log").write_text(result.stdout + result.stderr)
+    result.check_returncode()
+    shutil.copyfile(
+        DEST / "report.pdf", DEST / "LADON-evidence-review-2026-10-02.pdf"
+    )
+    if data["input_hashes"] != {name: sha(ROOT / name) for name in SOURCES}:
+        raise ValueError("An input changed during export")
+    print("Exported Ladon PDF, editable Markdown, four figures and evidence.")
+
+
+if __name__ == "__main__":
+    run()
