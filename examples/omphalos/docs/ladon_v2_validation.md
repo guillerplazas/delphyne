@@ -1,5 +1,24 @@
 # Ladon v2 implementation evidence — 2026-09-21
 
+**September 28 strengthening:** the new study protocol and runner are
+implemented. The registered readiness comparison stopped after 157/256
+checks on `account/read` error -32603; no lifecycle qualified and no model
+request was dispatched. New solver/research effectiveness is unmeasured.
+The [strengthening report](../report/ladon_v2/strengthening-20260928/README.md)
+contains current offline checks, source hashes and the stopped registration.
+New tests cover late settlement, budget-stop replay, event routing, shared
+allowances, task-gate positive/negative controls, cold/warm verification
+measurement, and report exports. Historical live qualification below does
+not qualify the new controller.
+
+**September 28 follow-up:** four additional opportunities are now closed.
+Qualification passed 24 proofs/replays; no complete optimization panel was
+obtained. Known normalized usage is $1.76291280 plus one unknown receipt.
+The [cohort report](../report/ladon_v2/followup-20260928/README.md) records
+operational repairs, the remaining quota-read stall, and current checks
+(52 focused + 28 permitted legacy tests; scoped typing and Ruff pass).
+The September 21 evidence below remains historical.
+
 The implementation includes a working login-backed researcher and solver,
 an explicit API fallback, isolated source/candidate execution, transactional
 accounting, independent original-theorem verification, complete clustered
