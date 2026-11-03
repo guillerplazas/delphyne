@@ -7,12 +7,11 @@ from typing import Any
 from .artifacts import file_sha
 from .contracts import TrialSpec, Usage
 from .journal import Halt, Journal
+from .output_control import Receipt
 
 
 def native_usage(path: Path) -> Usage:
-    usage: Usage | None = None
-    completed: set[str] = set()
-    threads: set[str] = set()
+    receipt: Receipt | None = None
     for line in path.read_text().splitlines():
         event: dict[str, Any] = json.loads(line)
         method = event.get("method")
@@ -20,30 +19,24 @@ def native_usage(path: Path) -> Usage:
             raise Halt(
                 "Receipt contains a retry/error/reroute; manual billing reconciliation required"
             )
-        if method == "thread/tokenUsage/updated":
-            params = event["params"]
-            threads.add(params["threadId"])
-            raw = params["tokenUsage"]["total"]
-            if raw.get("cacheWriteInputTokens", 0):
-                raise Halt("Unqualified cache-write usage")
-            current = Usage(
-                raw["inputTokens"],
-                raw["cachedInputTokens"],
-                raw["outputTokens"],
-                raw["reasoningOutputTokens"],
-            )
-            if (
-                raw["totalTokens"]
-                != current.input_tokens + current.output_tokens
-            ):
-                raise Halt("Inconsistent native receipt")
-            usage = current
-        if method == "turn/completed":
-            turn = event["params"]["turn"]
-            if turn["status"] != "completed":
-                raise Halt("No final successful provider turn")
-            completed.add(turn["id"])
-    if usage is None or len(completed) != 1 or len(threads) != 1:
+        if isinstance(method, str) and (
+            method.startswith("item/")
+            or method
+            in ("thread/tokenUsage/updated", "turn/started", "turn/completed")
+        ):
+            thread = event["params"].get("threadId")
+            if not isinstance(thread, str) or not thread:
+                raise Halt("Receipt has no thread identity")
+            if receipt is None:
+                receipt = Receipt(thread)
+            receipt.feed(event)
+        if (
+            method == "ladon/settlement"
+            and event["params"].get("authoritative") is False
+        ):
+            raise Halt("Saved settlement explicitly left usage unknown")
+    usage = receipt.authoritative() if receipt else None
+    if usage is None:
         raise Halt("Incomplete/ambiguous native evidence; usage stays unknown")
     return usage
 

@@ -38,6 +38,7 @@ def source_paths(root: Path = OMPHALOS_ROOT) -> list[str]:
     paths.update(
         (
             "ladon/__init__.py",
+            "ladon/v2/requirements.txt",
             "demos/agentic.demo.yaml",
             "demos/standard.demo.yaml",
         )

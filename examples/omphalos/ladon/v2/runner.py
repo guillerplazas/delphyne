@@ -16,13 +16,23 @@ from typing import Any
 from runtime.pytanque_utils import DEFAULT_EXTRA_IMPORTS
 
 from .artifacts import canonical, file_sha, manifest, save
-from .contracts import Cell, TrialSpec
+from .contracts import (
+    Cell,
+    ControlledStop,
+    StudyTrialSpec,
+    TimeBudgetExhausted,
+    TrialSpec,
+)
 from .inference import Broker
 from .journal import Halt, Journal
 from .process import kill_group
 from .sandbox import command
 from .verifier import verify
 from .runtime_identity import identity
+
+
+class CandidateFailure(RuntimeError):
+    """A deterministic exception reported by the sandboxed candidate."""
 
 
 @contextmanager
@@ -59,6 +69,7 @@ def execute_worker(
     deadline = time.monotonic() + seconds
     messages: queue.Queue[dict[str, Any] | Exception | None] = queue.Queue()
     stopped = threading.Event()
+    resource_stop: dict[str, Any] = {}
 
     def resource_watch() -> None:
         # No delegated cgroup is available on the thesis host. These sampled
@@ -104,6 +115,11 @@ def execute_worker(
                     if size > 256 * 1024**2:
                         raise Halt("Candidate scratch byte limit")
             except Exception as exc:
+                resource_stop.update(
+                    at=time.time(),
+                    reason=str(exc),
+                    error_type=type(exc).__name__,
+                )
                 messages.put(exc)
                 kill_group(proc)
                 return
@@ -138,14 +154,23 @@ def execute_worker(
     proc.stdin.write(canonical(job) + "\n")
     proc.stdin.flush()
     try:
+        stop = getattr(broker, "replay_stop", None)
+        if (
+            stop
+            and stop.get("boundary") == "worker_wait"
+            and stop["progress_count"] == 0
+        ):
+            raise TimeBudgetExhausted("Replay of initial worker stop")
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise TimeoutError("Worker deadline")
+                raise TimeBudgetExhausted("Worker reached its time budget")
             try:
                 message = messages.get(timeout=left)
             except queue.Empty as exc:
-                raise TimeoutError("Worker deadline") from exc
+                raise TimeBudgetExhausted(
+                    "Worker reached its time budget"
+                ) from exc
             if message is None:
                 raise Halt(
                     "Worker exited without a result; inspect worker.stderr"
@@ -156,7 +181,13 @@ def execute_worker(
                 response = broker.request(message["request"])
                 proc.stdin.write(canonical({"response": response}) + "\n")
                 proc.stdin.flush()
+            elif message.get("kind") == "progress":
+                broker.progress(message)
+            elif message.get("kind") == "candidate_error":
+                raise CandidateFailure(message["error_type"])
             elif message.get("kind") == "result":
+                if broker.resume_request is not None:
+                    raise Halt("Continuation ended before its pending request")
                 if broker.replay is not None and broker.index != len(
                     broker.replay
                 ):
@@ -166,12 +197,24 @@ def execute_worker(
                 raise Halt("Unknown worker message")
     finally:
         stopped.set()
+        observed_exit = proc.poll()
         kill_group(proc)
         for reader in readers:
             reader.join(timeout=3)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
             if pipe:
                 pipe.close()
+        save(
+            scratch / "worker-exit.json",
+            {
+                "pid": proc.pid,
+                "observed_exit_before_cleanup": observed_exit,
+                "cleanup_sent_kill": observed_exit is None,
+                "resource_watch_stop": resource_stop or None,
+                "exit_after_cleanup": proc.poll(),
+            },
+            immutable=False,
+        )
 
 
 def run_cell(
@@ -180,6 +223,8 @@ def run_cell(
     spec: TrialSpec,
     cell: Cell,
     problem_file: str,
+    *,
+    resume: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # Parent identity check precedes candidate import/execution.
     expected = spec.arm_manifests.get(cell.arm, spec.source_manifest)
@@ -202,12 +247,22 @@ def run_cell(
         raise Halt("Statement differs from the registered source")
     source = problem.read_text()
     journal = Journal(folder / "journal.sqlite3")
-    attempt = journal.begin(cell, spec)
+    previous_seconds = float(resume["elapsed_seconds"]) if resume else 0.0
+    remaining_seconds = spec.cell_seconds - previous_seconds
+    if resume:
+        if not isinstance(spec, StudyTrialSpec) or remaining_seconds <= 0:
+            raise Halt("Invalid continuation contract")
+        attempt = str(resume["attempt"])
+        if attempt != cell.key + ":0":
+            raise Halt("Continuation identifies another cell")
+        journal.resume(spec, attempt, remaining_seconds)
+    else:
+        attempt = journal.begin(cell, spec)
     evidence = folder / "attempts" / attempt
     scratch = evidence / "scratch"
-    evidence.mkdir(parents=True)
+    evidence.mkdir(parents=True, exist_ok=bool(resume))
     started = time.monotonic()
-    deadline = started + spec.cell_seconds
+    deadline = started + remaining_seconds
     job = dict(
         identity=f"{spec.backend}:{spec.model}:{spec.identity}:{cell.key}",
         backend=spec.backend,
@@ -215,12 +270,29 @@ def run_cell(
         theorem=cell.problem,
         max_decisions=spec.max_decisions,
         normalized_stop=spec.normalized_stop,
+        stream_progress=isinstance(spec, StudyTrialSpec),
     )
-    save(evidence / "job.json", job)
-    broker = Broker(journal, spec, attempt, evidence, deadline)
+    if resume:
+        job = json.loads((evidence / "job.json").read_text())
+    else:
+        save(evidence / "job.json", job)
+    broker = Broker(
+        journal,
+        spec,
+        attempt,
+        evidence,
+        deadline,
+        replay=[
+            json.loads(p.read_text())
+            for p in sorted(evidence.glob("call-*.json"))
+        ]
+        if resume
+        else None,
+        resume_request=resume["request"] if resume else None,
+    )
     try:
         output = execute_worker(
-            snapshot, scratch, job, broker, seconds=spec.cell_seconds
+            snapshot, scratch, job, broker, seconds=remaining_seconds
         )
         save(evidence / "worker.json", output)
         values = output.get("values", [])
@@ -249,20 +321,76 @@ def run_cell(
             "certificate": certificate,
             "proof": proof,
             "worker_success": output.get("success", False),
-            "elapsed_seconds": time.monotonic() - started,
+            "elapsed_seconds": previous_seconds + time.monotonic() - started,
         }
+        if isinstance(spec, StudyTrialSpec):
+            result.update(
+                prover_seconds=broker.prover_seconds,
+                prover_calls=broker.prover_calls,
+                prover_timing_complete=not broker.operation_starts,
+            )
+        journal.finish(attempt, result)
+        save(evidence / "result.json", result)
+        return result
+    except TimeBudgetExhausted as exc:
+        if (
+            isinstance(spec, StudyTrialSpec)
+            and not isinstance(exc, ControlledStop)
+            and not (evidence / "time-budget.json").exists()
+        ):
+            save(
+                evidence / "time-budget.json",
+                {
+                    "reason": str(exc),
+                    "boundary": "worker_wait",
+                    "request_index": broker.index,
+                    "progress_count": broker.progress_count,
+                    "admitted": False,
+                },
+            )
+        result = {
+            "solved": False,
+            "certificate": None,
+            "proof": None,
+            "worker_success": False,
+            "elapsed_seconds": previous_seconds + time.monotonic() - started,
+            "termination": "controlled_stop"
+            if isinstance(exc, ControlledStop)
+            else "time_budget",
+            "message": str(exc),
+        }
+        if isinstance(spec, StudyTrialSpec):
+            result.update(
+                prover_seconds=broker.prover_seconds,
+                prover_calls=broker.prover_calls,
+                prover_timing_complete=not broker.operation_starts,
+            )
+        # This succeeds only if every admitted request is accounted for.
+        # An unknown receipt remains blocking, never a zero-cost timeout.
         journal.finish(attempt, result)
         save(evidence / "result.json", result)
         return result
     except BaseException as exc:
         save(
-            evidence / "failure.json",
-            {"type": type(exc).__name__, "message": str(exc)},
+            evidence / ("resume-failure.json" if resume else "failure.json"),
+            {
+                "type": type(exc).__name__,
+                "message": str(exc),
+                "elapsed_seconds": previous_seconds
+                + time.monotonic()
+                - started,
+            },
         )
         try:
             journal.finish(
                 attempt,
-                {"solved": False, "error_type": type(exc).__name__},
+                {
+                    "solved": False,
+                    "error_type": type(exc).__name__,
+                    "elapsed_seconds": previous_seconds
+                    + time.monotonic()
+                    - started,
+                },
                 state="censored"
                 if isinstance(exc, (Halt, KeyboardInterrupt, TimeoutError))
                 else "failed",
@@ -270,10 +398,48 @@ def run_cell(
         except Halt:
             pass  # The authoritative unresolved receipt remains untouched.
         raise
+    finally:
+        broker.close()
+
+
+def preserve_replay_diagnostics(scratch: Path, target: Path) -> None:
+    """Preserve bounded log tails and full-file hashes before scratch dies."""
+    paths = [scratch / "worker.stderr", scratch / "worker-exit.json"]
+    paths.extend(sorted((scratch / "rocq/logs").glob("*")))
+    remaining = 32 * 1024**2
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        if not path.is_file() or path.is_symlink():
+            continue
+        size = path.stat().st_size
+        count = min(size, remaining, 8 * 1024**2)
+        name = str(path.relative_to(scratch))
+        dest = target / "logs" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("rb") as stream:
+            stream.seek(size - count)
+            dest.write_bytes(stream.read(count))
+        remaining -= count
+        rows.append(
+            {
+                "path": name,
+                "original_bytes": size,
+                "retained_bytes": count,
+                "truncated_to_tail": count < size,
+                "original_sha256": file_sha(path),
+                "retained_sha256": file_sha(dest),
+            }
+        )
+    save(target / "logs.json", {"files": rows, "fresh_inference": 0})
 
 
 def replay_cell(
-    folder: Path, snapshot: Path, spec: TrialSpec, attempt: str
+    folder: Path,
+    snapshot: Path,
+    spec: TrialSpec,
+    attempt: str,
+    *,
+    diagnostics: Path | None = None,
 ) -> dict[str, Any]:
     from .candidates import source_manifest
 
@@ -283,10 +449,27 @@ def replay_cell(
     ):
         raise Halt("Replay source differs from its registration")
     evidence = folder / "attempts" / attempt
+    result_path = evidence / "result.json"
+    if (
+        not isinstance(spec, StudyTrialSpec)
+        and result_path.exists()
+        and json.loads(result_path.read_text()).get("termination")
+        == "time_budget"
+    ):
+        raise Halt(
+            "Time-budget stops retain decisions but do not support full "
+            "strategy replay; qualification cannot accept this cell"
+        )
     calls = [
         json.loads(p.read_text()) for p in sorted(evidence.glob("call-*.json"))
     ]
-    if not calls:
+    stop_path = evidence / "time-budget.json"
+    if (evidence / "control-stop.json").exists():
+        if stop_path.exists():
+            raise Halt("Conflicting replay termination boundaries")
+        stop_path = evidence / "control-stop.json"
+    stop = json.loads(stop_path.read_text()) if stop_path.exists() else None
+    if not calls and not stop:
         raise Halt("No complete recorded calls to replay")
     job = json.loads((evidence / "job.json").read_text())
     broker = Broker(
@@ -296,18 +479,38 @@ def replay_cell(
         evidence,
         time.monotonic() + spec.cell_seconds,
         replay=calls,
+        replay_stop=stop,
     )
+    broker.replay_diagnostics = diagnostics
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="ladon-replay-") as tmp:
-        output = execute_worker(
-            snapshot, Path(tmp), job, broker, seconds=spec.cell_seconds
+    try:
+        with tempfile.TemporaryDirectory(prefix="ladon-replay-") as tmp:
+            try:
+                output = execute_worker(
+                    snapshot, Path(tmp), job, broker, seconds=spec.cell_seconds
+                )
+            finally:
+                if diagnostics is not None:
+                    preserve_replay_diagnostics(Path(tmp), diagnostics)
+        matched = False
+        if stop is None:
+            prior = json.loads((evidence / "worker.json").read_text())
+            matched = all(
+                output[k] == prior[k]
+                for k in ("success", "values", "spent_budget")
+            )
+    except TimeBudgetExhausted:
+        matched = stop is not None and broker.index == len(calls)
+    finally:
+        broker.close()
+    if broker.replay_progress is not None:
+        matched = matched and broker.progress_count == len(
+            broker.replay_progress
         )
-    prior = json.loads((evidence / "worker.json").read_text())
-    matched = all(
-        output[k] == prior[k] for k in ("success", "values", "spent_budget")
-    )
     result = {"passed": matched, "calls": len(calls), "fresh_inference": 0}
+    if stop is not None:
+        result["termination_replayed"] = True
     save(evidence / "replay.json", result)
     if not matched:
         raise Halt("Exact strategy replay mismatch")

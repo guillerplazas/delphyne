@@ -2,12 +2,26 @@
 
 from dataclasses import asdict, dataclass, field
 import math
-from typing import Literal
+from typing import Any, Literal, cast
 
 from . import PROTOCOL
 from .artifacts import digest
 
 Backend = Literal["codex_chatgpt", "responses_api"]
+
+# Frozen in runtime_identity for new trials. This is an admission reserve,
+# not a claim that every provider request finishes within sixty seconds.
+TIME_ADMISSION_RESERVE_SECONDS = 60.0
+LOGIN_READINESS_SECONDS = 30.0
+LOGIN_READINESS_ATTEMPTS = 2
+
+
+class TimeBudgetExhausted(Exception):
+    """The registered cell clock or request admission reserve was exhausted."""
+
+
+class ControlledStop(TimeBudgetExhausted):
+    """Generation stopped with a full receipt; no action was delivered."""
 
 
 @dataclass(frozen=True)
@@ -102,7 +116,12 @@ class TrialSpec:
             raise ValueError("Expected cells must be nonempty and unique")
         if self.backend not in ("codex_chatgpt", "responses_api"):
             raise ValueError("Unknown inference backend")
-        if self.tariff.model != self.model or self.protocol != PROTOCOL:
+        if self.tariff.model != self.model or self.protocol not in (
+            PROTOCOL,
+            "ladon-v2.2",
+            "ladon-v2.3",
+            "ladon-v2.4",
+        ):
             raise ValueError("Model or protocol mismatch")
         if self.max_decisions < 1 or self.max_attempts < 1:
             raise ValueError("Invalid attempt/decision limit")
@@ -130,3 +149,98 @@ class TrialSpec:
     @property
     def identity(self) -> str:
         return digest(asdict(self))
+
+
+@dataclass(frozen=True)
+class StudyTrialSpec(TrialSpec):
+    """New fields never enter the canonical serialization of old trials."""
+
+    protocol: str = "ladon-v2.2"
+    process_lifetime: Literal["per_request", "per_attempt"] = "per_request"
+    settlement_grace_seconds: float = 60.0
+    study_root: str = ""
+    study_identity: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if type(self) is StudyTrialSpec and self.protocol != "ladon-v2.2":
+            raise ValueError("Version 3 requires OutputTrialSpec")
+        if (
+            self.protocol not in ("ladon-v2.2", "ladon-v2.3", "ladon-v2.4")
+            or self.backend != "codex_chatgpt"
+        ):
+            raise ValueError("The new study is login-only")
+        if self.process_lifetime not in ("per_request", "per_attempt"):
+            raise ValueError("Invalid process lifetime")
+        if self.settlement_grace_seconds != 60:
+            raise ValueError("The registered settlement allowance is 60s")
+        object.__setattr__(self, "settlement_grace_seconds", 60.0)
+        if not self.study_root or not self.study_identity:
+            raise ValueError("A study trial requires its shared allowance")
+
+
+@dataclass(frozen=True)
+class OutputTrialSpec(StudyTrialSpec):
+    protocol: str = "ladon-v2.3"
+    action_contract: str = "typed-actions-1"
+    output_control: str = "output-control-1"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if type(self) is OutputTrialSpec and self.protocol != "ladon-v2.3":
+            raise ValueError("Version 4 requires ConcurrentTrialSpec")
+        if self.action_contract not in (
+            ("typed-actions-1", "typed-actions-2", "typed-actions-3")
+            if self.protocol == "ladon-v2.4"
+            else ("typed-actions-1",)
+        ) or (
+            self.protocol != "ladon-v2.4"
+            and (
+                self.protocol != "ladon-v2.3"
+                or self.output_control
+                not in (
+                    "output-control-1",
+                    "output-control-2",
+                )
+            )
+        ):
+            raise ValueError("Unknown output contract")
+        if self.process_lifetime != "per_request":
+            raise ValueError("Output repair preserves per-request processes")
+
+
+@dataclass(frozen=True)
+class ConcurrentTrialSpec(OutputTrialSpec):
+    """Explicit ownership and terminal-failure policy, never inferred for v3."""
+
+    protocol: str = "ladon-v2.4"
+    output_control: str = "output-control-3"
+    action_contract: str = "typed-actions-2"
+    execution_profile: str = "owned-workers-1"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (self.protocol, self.output_control, self.execution_profile) != (
+            "ladon-v2.4",
+            "output-control-3",
+            "owned-workers-1",
+        ):
+            raise ValueError("Unknown concurrent execution contract")
+
+
+def decode_spec(value: object) -> TrialSpec:
+    from delphyne.utils.typing import pydantic_load
+
+    if not isinstance(value, dict):
+        raise ValueError("Invalid trial registration")
+    value = cast(dict[str, Any], value)
+    return pydantic_load(
+        ConcurrentTrialSpec
+        if value.get("protocol") == "ladon-v2.4"
+        else OutputTrialSpec
+        if value.get("protocol") == "ladon-v2.3"
+        else StudyTrialSpec
+        if value.get("protocol") == "ladon-v2.2"
+        else TrialSpec,
+        value,
+    )

@@ -1,9 +1,11 @@
 """Untrusted strategy process. Inference crosses a bounded JSON pipe."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
+from functools import wraps
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -28,6 +30,80 @@ _identity = ""
 def emit(value: Any) -> None:
     _WIRE.write(canonical(value) + "\n")
     _WIRE.flush()
+
+
+def observe_execution() -> None:
+    """Diagnostic events; the host still owns bills and proof certificates."""
+    import prove_agentic as agentic
+    from runtime import pytanque_utils as pt
+
+    counter = 0
+
+    def measured(function: Any, operation: str) -> Any:
+        @wraps(function)
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            nonlocal counter
+            counter += 1
+            ident, started = counter, time.monotonic()
+            emit(
+                {
+                    "kind": "progress",
+                    "event": "operation_started",
+                    "operation": operation,
+                    "id": ident,
+                }
+            )
+            try:
+                result = function(*args, **kwargs)
+            except BaseException as exc:
+                emit(
+                    {
+                        "kind": "progress",
+                        "event": "operation_failed",
+                        "operation": operation,
+                        "id": ident,
+                        "error_type": type(exc).__name__,
+                        "elapsed_seconds": time.monotonic() - started,
+                    }
+                )
+                raise
+            emit(
+                {
+                    "kind": "progress",
+                    "event": "operation_completed",
+                    "operation": operation,
+                    "id": ident,
+                    "elapsed_seconds": time.monotonic() - started,
+                }
+            )
+            return result
+
+        return wrapped
+
+    for name in (
+        "check_assisted",
+        "query",
+        "inspect_at",
+        "try_automation",
+        "try_tactics",
+    ):
+        function = getattr(pt, name)
+        setattr(pt, name, measured(function, name))
+    original = agentic.ProposeProofScriptAgentic.query_prefix
+
+    def prefix(
+        self: agentic.ProposeProofScriptAgentic,
+    ) -> dp.AnswerPrefix | None:
+        emit(
+            {
+                "kind": "progress",
+                "event": "raw_prefix",
+                "prefix": [asdict(m) for m in self.prefix],
+            }
+        )
+        return original(self)
+
+    agentic.ProposeProofScriptAgentic.query_prefix = prefix
 
 
 class ProxyModel(LLM):
@@ -59,6 +135,8 @@ def main() -> None:
     _identity = job["identity"]
     # All framework and Rocq diagnostics go to the separately drained pipe.
     sys.stdout = sys.stderr
+    if job.get("stream_progress"):
+        observe_execution()
     context = dp.ExecutionContext(
         strategy_dirs=[Path("/workspace")],
         modules=["prove_standard", "prove_agentic", "ladon.v2.worker"],
@@ -120,4 +198,16 @@ def main() -> None:
 
 if __name__ == "__main__":
     sys.modules["ladon.v2.worker"] = sys.modules[__name__]
-    main()
+    try:
+        main()
+    except (
+        ValueError,
+        TypeError,
+        NameError,
+        AttributeError,
+        AssertionError,
+    ) as exc:
+        # Deterministic candidate exceptions consume the cell. Transport,
+        # process and Rocq availability failures still stop the campaign.
+        emit({"kind": "candidate_error", "error_type": type(exc).__name__})
+        raise

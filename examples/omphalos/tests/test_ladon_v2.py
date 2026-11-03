@@ -20,7 +20,7 @@ from ladon.v2.evaluation import Result, evaluate
 from ladon.v2.inference import Broker
 from ladon.v2.journal import Halt, Journal
 from ladon.v2.runner import execute_worker
-from ladon.v2.sandbox import probe, snapshot, validate_changes
+from ladon.v2.sandbox import command, probe, snapshot, validate_changes
 from ladon.v2.verifier import compilation_source, verify
 from ladon.v2.candidates import retain, source_manifest
 from ladon.v2.process import run
@@ -219,6 +219,7 @@ def test_live_worker_without_model(tmp_path: Path) -> None:
 
     class FakeBroker:
         replay = None
+        resume_request = None
 
         def request(self, _: dict[str, Any]) -> dict[str, Any]:
             response = LLMResponse(
@@ -350,6 +351,17 @@ def test_candidate_isolation_and_registration(tmp_path: Path) -> None:
     assert source_manifest(source) == baseline
     assert not record["promoted"]
     assert set(record["changed"]) == {name}
+    mounted = run(
+        command(
+            tmp_path / "candidate/repo",
+            tmp_path / "scratch",
+            [sys.executable, "-c", "print('retained-sandbox-ready')"],
+        ),
+        cwd=tmp_path,
+        seconds=10,
+    )
+    assert mounted.returncode == 0, mounted
+    assert mounted.stdout.strip() == "retained-sandbox-ready"
     with pytest.raises(Halt):
         retain(source, tmp_path / "candidate", proposal)
     (tmp_path / "candidate/repo/runtime/pytanque_utils.py").unlink()

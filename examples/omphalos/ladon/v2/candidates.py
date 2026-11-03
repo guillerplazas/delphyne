@@ -20,8 +20,14 @@ from delphyne.stdlib.models import LLMRequest, LLMResponse, Schema, UserMessage
 from delphyne.utils.typing import pydantic_dump, pydantic_load
 from runtime.paths import OMPHALOS_ROOT
 
-from .artifacts import canonical, digest, manifest, save
-from .contracts import Cell, TrialSpec
+from .artifacts import canonical, digest, file_sha, manifest, save
+from .contracts import (
+    Cell,
+    ConcurrentTrialSpec,
+    Tariff,
+    TrialSpec,
+    decode_spec,
+)
 from .inference import Broker
 from .journal import Halt, Journal
 from .reassessment import entries
@@ -52,6 +58,27 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
     },
 }
 
+# Frozen context only: these files remain outside the editable surface.
+REFERENCE_FILES = (
+    ".framework/delphyne/core/chats.py",
+    ".framework/delphyne/core/errors.py",
+    ".framework/delphyne/stdlib/search/interactive.py",
+    ".framework/delphyne/stdlib/queries.py",
+    "prompts/baselines/standard/ProposeProofScript.feedback.jinja",
+    "prompts/baselines/agentic/ProposeProofScriptAgentic.feedback.jinja",
+)
+
+
+def research_context(source: Path) -> dict[str, dict[str, str]]:
+    return {
+        "editable_source": {
+            name: (source / name).read_text() for name in EDITABLE
+        },
+        "read_only_framework": {
+            name: (source / name).read_text() for name in REFERENCE_FILES
+        },
+    }
+
 
 def source_manifest(root: Path) -> dict[str, str]:
     paths = [
@@ -62,6 +89,71 @@ def source_manifest(root: Path) -> dict[str, str]:
         and p.relative_to(root) != Path("snapshot.json")
     ]
     return manifest(root, paths)
+
+
+def reuse_origin(folder: Path, hint: int) -> dict[str, Any]:
+    """Seal a completed historical research slot without copying its bill."""
+    record = json.loads((folder / "candidate.json").read_text())
+    proposal = json.loads((folder / "proposal.json").read_text())
+    prompt = json.loads((folder / "prompt.json").read_text())
+    spec = decode_spec(json.loads((folder / "registration.json").read_text()))
+    state = Journal(folder / "journal.sqlite3").read()
+    if record["proposal"] != proposal or prompt["hint"] != hint:
+        raise Halt("Reused candidate proposal or hint mismatch")
+    if (
+        spec.role != "researcher"
+        or not state["exists"]
+        or len(state["registration"]) != 1
+        or state["registration"][0]["spec"] != canonical(asdict(spec))
+        or len(state["attempts"]) != 1
+        or state["attempts"][0]["state"] != "complete"
+        or not state["requests"]
+        or any(
+            q["cost"] is None or q["receipt"] is None
+            for q in state["requests"]
+        )
+    ):
+        raise Halt("Reuse requires a complete, accounted research journal")
+    if not json.loads(state["attempts"][0]["result"]).get("retained"):
+        raise Halt("Historical research did not retain a candidate")
+    path = folder.resolve()
+    origin = (
+        str(path.relative_to(OMPHALOS_ROOT))
+        if path.is_relative_to(OMPHALOS_ROOT)
+        else str(path)
+    )
+    return {
+        "hint": hint,
+        "origin": origin,
+        "registration": spec.identity,
+        "backend": spec.backend,
+        "files": {
+            name: file_sha(folder / name)
+            for name in (
+                "candidate.json",
+                "proposal.json",
+                "prompt.json",
+                "registration.json",
+            )
+        },
+        "journal_digest": digest(state),
+        "historical_requests": len(state["requests"]),
+        "historical_cost": sum(q["cost"] for q in state["requests"]),
+        "new_research_requests": 0,
+    }
+
+
+def retain_reused(
+    source: Path, folder: Path, origin: dict[str, Any]
+) -> dict[str, Any]:
+    path = OMPHALOS_ROOT / origin["origin"]
+    if reuse_origin(path, origin["hint"]) != origin:
+        raise Halt("Historical candidate changed after pilot registration")
+    proposal = json.loads((path / "proposal.json").read_text())
+    record = retain(source, folder, proposal)
+    save(folder / "proposal.json", proposal)
+    save(folder / "reuse.json", origin)
+    return record
 
 
 def git(root: Path, *args: str) -> str:
@@ -134,6 +226,10 @@ def retain(
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, path)
+    # Git and the positive file manifest do not preserve empty mount points.
+    # Retained repositories also run directly in the offline microbenchmark.
+    (repo / ".rocq_cache").mkdir(exist_ok=True)
+    (repo / "experiments/logs").mkdir(parents=True, exist_ok=True)
     save(repo / "snapshot.json", base)
     git(repo, "init", "--initial-branch=control")
     git(repo, "add", "--all")
@@ -171,22 +267,28 @@ def propose(
     *,
     model: str = "gpt-6-astra",
     effort: str = "high",
+    task_contract: dict[str, Any] | None = None,
+    frozen_tariff: Tariff | None = None,
 ) -> dict[str, Any]:
     if folder.exists():
         raise Halt(
             "Research slot exists; inspect/reconcile it, never redispatch"
         )
-    hints = {
-        **entries(OMPHALOS_ROOT / "docs/CLOSED_HINTS.md"),
-        **entries(OMPHALOS_ROOT / "HINTS.md"),
-    }
-    if hint not in hints:
+    hints = (
+        {}
+        if task_contract is not None
+        else {
+            **entries(OMPHALOS_ROOT / "docs/CLOSED_HINTS.md"),
+            **entries(OMPHALOS_ROOT / "HINTS.md"),
+        }
+    )
+    if task_contract is None and hint not in hints:
         raise ValueError("Unknown hint")
     source_files = source_manifest(source)
     expected = baseline.arm_manifests.get("control", baseline.source_manifest)
     if source_files != expected:
         raise Halt("Research control differs from its registration")
-    context = {name: (source / name).read_text() for name in EDITABLE}
+    context = research_context(source)
     prompt = (
         "Propose one small, mechanism-driven Omphalos improvement for hint "
         f"{hint}. Return exact text replacements in the supplied JSON schema. "
@@ -194,16 +296,32 @@ def propose(
         "weakened proof checks, or changes to budgets, logs or the evaluator. "
         "Do not treat historical notes as established facts. The host will "
         "validate syntax and independently test the retained candidate. "
+        "Framework files are read-only context. AnswerPrefix contains "
+        "FeedbackMessage records; interactive search converts Error into "
+        "FeedbackMessage before appending it to the prefix. For hint #79, "
+        "omit only the unchanged pitfalls block until failed or incomplete "
+        "proof verification, then retain it on later turns. "
         "Explain a falsifiable hypothesis and a concrete failure mode.\n"
-        + canonical({"hint": hints[hint]["text"], "source": context})
+        + canonical(
+            {
+                "hint": task_contract
+                if task_contract is not None
+                else hints[hint]["text"],
+                "source": context,
+            }
+        )
     )
     cell = Cell("research", 0, "candidate", "qualification")
     spec = replace(
         baseline,
-        campaign=folder.name,
+        campaign=str(
+            folder.resolve().relative_to(Path(baseline.study_root).resolve())
+        )
+        if isinstance(baseline, ConcurrentTrialSpec)
+        else folder.name,
         model=model,
         effort=effort,
-        tariff=tariff(model),
+        tariff=frozen_tariff if frozen_tariff is not None else tariff(model),
         cells=(cell,),
         families={"research": "research"},
         max_decisions=1,
@@ -262,6 +380,8 @@ def propose(
         except Halt:
             pass
         raise
+    finally:
+        broker.close()
 
 
 def candidate_sources(arguments: list[str]) -> dict[str, Path]:
