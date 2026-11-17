@@ -1,12 +1,16 @@
-"""Coverage mechanisms: offline streams, prompt isolation, and live demos."""
+"""Coverage mechanisms: offline streams and prompt isolation.
+
+Runs inside the testX-free `make test` under the development-only guard,
+so it never imports `experiments.coverage_experiment` (which eagerly
+loads every X partition). The live demonstration check, which reads the
+mixed-scope 2026-09-11 coverage bank, lives in `test_coverage_final.py`.
+"""
 
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
-import json
 
 import delphyne as dp
-from delphyne.stdlib.execution_contexts import load_execution_context
 from delphyne.stdlib.mock import fixed_oracle
 from delphyne.stdlib.models import LLMRequest
 from delphyne.stdlib.openai_api import translate_chat_for_responses
@@ -21,7 +25,7 @@ import prove_grounded as pg
 import runtime.pytanque_utils as pt
 from runtime.paths import OMPHALOS_ROOT as ROOT
 from runtime.tool_budget import ToolLimits
-from experiments.coverage_experiment import context, DEMOS, BANK
+import experiments.common.miniF2F_bench as mf
 
 
 def original() -> ag.Checked:
@@ -38,6 +42,17 @@ def original() -> ag.Checked:
         1,
         "failed at True",
     )
+
+
+def context() -> dp.ExecutionContext:
+    """`experiments.coverage_experiment.context()` for the plain arm."""
+    ctx = dp.workspace_execution_context(ROOT)
+    return replace(ctx, modules=(*ctx.modules, "prove_coverage"))
+
+
+def trainx() -> dict[str, tuple[str, str]]:
+    """trainX only: read lazily, never through the eager X loader."""
+    return dict(mf.load_partition("benchmarks/trainX.txt"))
 
 
 def env() -> dp.PolicyEnv:
@@ -114,9 +129,7 @@ def test_nested_budget_and_nofail(
         )
 
     # A real training file makes query parsing independent of path guesses.
-    from experiments.common.minif2f_x import TRAINX_PROBLEMS
-
-    file = next(iter(TRAINX_PROBLEMS.values()))[0]
+    file = next(iter(trainx().values()))[0]
 
     def rejected(*args: Any, **kwargs: Any) -> ag.Checked:
         return original()
@@ -143,9 +156,7 @@ def test_nested_budget_and_nofail(
 
 
 def test_exploration_response_rendering() -> None:
-    from experiments.common.minif2f_x import TRAINX_PROBLEMS
-
-    spec = pt.parse_problem(next(iter(TRAINX_PROBLEMS.values()))[0], True)
+    spec = pt.parse_problem(next(iter(trainx().values()))[0], True)
     for mode in ("suffix", "replace"):
         q = pc.ExploreProof(
             spec,
@@ -167,9 +178,7 @@ def test_exploration_response_rendering() -> None:
 
 
 def test_disabled_strategy_query_parity() -> None:
-    from experiments.common.minif2f_x import TRAINX_PROBLEMS
-
-    theorem, (file, _) = next(iter(TRAINX_PROBLEMS.items()))
+    theorem, (file, _) = next(iter(trainx().items()))
     seen: list[dict[str, Any]] = []
     from dataclasses import asdict
 
@@ -200,37 +209,8 @@ def test_disabled_strategy_query_parity() -> None:
     assert seen[0] == seen[1]
 
 
-def test_live_demo_navigation_and_family_exclusion() -> None:
-    if not (ROOT / DEMOS).exists():
-        pytest.skip("demonstrations not built yet")
-    from delphyne.scripts.demonstrations import check_demo_file
-
-    for demo in (DEMOS, "demos/exploration.demo.yaml"):
-        result = check_demo_file(ROOT / demo, context("D"), ROOT)
-        assert not result.errors, result.errors
-    bank = json.loads((ROOT / BANK).read_text())
-    policy = pc.coverage_examples(BANK)
-    e = context("D").policy_env()
-    for row in bank["examples"]:
-        for example in e.examples.examples_for(row["query"]):
-            q = example.query
-            assert isinstance(q, pg.ProposeProofScriptGrounded)
-            chosen = policy(e, q)
-            assert all(
-                pc.family(x.query.spec.theorem_name, bank["families"])
-                != pc.family(q.spec.theorem_name, bank["families"])
-                for x in chosen
-                if isinstance(x.query, pg.ProposeProofScriptGrounded)
-            )
-    base = load_execution_context(ROOT).policy_env()
-    assert not base.examples.examples_for("ChooseProofBridge")
-    assert not base.examples.examples_for("ChooseProofStructure")
-
-
 def test_stall_exploration_reenters_main_with_valid_feedback() -> None:
-    from experiments.common.minif2f_x import TRAINX_PROBLEMS
-
-    theorem, (file, _) = next(iter(TRAINX_PROBLEMS.items()))
+    theorem, (file, _) = next(iter(trainx().items()))
     modes: list[str] = []
     calls: list[list[str]] = []
     o = original()

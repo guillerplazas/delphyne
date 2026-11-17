@@ -21,9 +21,11 @@ from runtime.paths import OMPHALOS_ROOT
 import tempfile
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 
 import ace.ace_store as ace_store  # noqa: E402
+import tools.data.ace_review_benchmark as ace_review_benchmark  # noqa: E402
 from ace.ace_dedup import JaccardDeduper, LexicalDeduper  # noqa: E402
 from ace.ace_playbook import (  # noqa: E402
     AddOp,
@@ -297,13 +299,29 @@ def test_cited_bullet_ids_assistant_only() -> None:
         },
         "output": {"outputs": [{"content": "Also [rocq-00001] now."}]},
     }
-    with tempfile.TemporaryDirectory() as tmp:
+    # The holdout check itself reads the protected challenge manifest, so
+    # the testX-free suite records the call instead; the real check is
+    # exercised by `test_ace_repair_loop_final.py` (`make test-final`).
+    protected: list[list[str]] = []
+
+    def record(names: list[str]) -> None:
+        protected.append(list(names))
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(
+            ace_review_benchmark,
+            "assert_training_allowed",
+            new=record,
+        ),
+    ):
         d = Path(tmp)
         (d / "cache.yaml").write_text(yaml.safe_dump([entry]))
         ids = ad.cited_bullet_ids(
             d, "t", {"rocq-00001", "rocq-00002", "rocq-00003"}
         )
         assert ids == ["rocq-00002", "rocq-00001"], ids
+        assert protected == [["t"]], protected
         traj = ad.extract_trajectory(d, "t")
         assert traj.startswith("[PROBLEM]\nTheorem t : True.")
         assert traj.endswith("[ASSISTANT]\nAlso [rocq-00001] now.")

@@ -18,52 +18,72 @@
 .PHONY: sweep-luna-cvt cvt-report
 .PHONY: regen-command-caches
 .PHONY: ace-adapt ace-eval ace-report ace-test ace-cap ace-failures
-.PHONY: ace-adapt-variant defs-arm test-unit ace-report-data
+.PHONY: ace-adapt-variant defs-arm test-unit test-final ace-report-data
 .PHONY: clean clean-experiments
 
 # Parallel streams per launch (memory-bound at 4 on the 7.4 GB WSL box; the
 # server has 219 GB, so `make WORKERS=16 sweep-...` or export WORKERS).
 WORKERS ?= 4
 
+# `make test` is the routine verification gate: it checks that the code,
+# pipelines and new ideas work. It is testX-free by construction: every
+# Python step runs through $(GUARD), which raises on any open of a testX,
+# protected-challenge or mixed-scope path and on importing the eager
+# X-partition loader (runtime/development_only.py). Checks that cannot
+# avoid testX live in `make test-final` (end of this block), which only
+# Guille runs, once he opens testX for the final experiments.
+GUARD := python -m tools.maintenance.guarded -m
+
 # Single-problem smoke tests (cached; regenerate with
 # `make regen-command-caches` after a prompt / strategy change).
 test: test-unit test-rocq test-standard test-agentic test-probing test-luna test-ace test-ace-trig test-stall
 
 # Pure Python: no API calls, no Rocq server. Guards the deterministic
-# merge and the generated adaptation pool against silent drift.
+# merge against silent drift (the pool and partition drift checks read
+# testX statements, so they run in `make test-final`).
 test-unit:
-	python -m pytest -q tests/test_coverage.py -k "not live"
-	python -m pytest -q tests/test_ace_mechanisms.py -k "not live"
-	python -m pytest -q tests/test_ace_models.py
-	python -m pytest -q tests/test_ace_contenders.py
-	python -m tests.test_change_control
-	python -m tests.test_ace_applicability
-	python -m tests.test_ace_polish
-	python -m tests.test_control_cycle
-	python -m tests.test_grounded
-	python -m tests.test_campaign_budget
-	python -m tests.test_paired_evaluation
-	python -m tests.test_ace_repair_loop
-	python -m tests.test_ace_playbook
-	python -m tests.test_ace_driver
-	python -m tests.test_ace_evidence
-	python -m tests.test_ace_triggers
-	python -m tests.test_ace_diagnosis
-	python -m tests.test_ace_repairs
-	python -m tests.test_stall
-	python -m tests.test_parse_problem
-	python -m tests.test_launch_state
+	$(GUARD) pytest -q tests/test_coverage.py
+	$(GUARD) pytest -q tests/test_ace_mechanisms.py -k "not live"
+	$(GUARD) pytest -q tests/test_thesis_guard.py tests/test_thesis_setup.py
+	$(GUARD) pytest -q tests/test_guarded.py
+	$(GUARD) pytest -q tests/test_ace_models.py
+	$(GUARD) pytest -q tests/test_ace_contenders.py
+	$(GUARD) tests.test_change_control
+	$(GUARD) tests.test_ace_applicability
+	$(GUARD) tests.test_ace_polish
+	$(GUARD) tests.test_control_cycle
+	$(GUARD) tests.test_grounded
+	$(GUARD) tests.test_campaign_budget
+	$(GUARD) tests.test_paired_evaluation
+	$(GUARD) tests.test_ace_repair_loop
+	$(GUARD) tests.test_ace_playbook
+	$(GUARD) tests.test_ace_driver
+	$(GUARD) tests.test_ace_evidence
+	$(GUARD) tests.test_ace_triggers
+	$(GUARD) tests.test_ace_diagnosis
+	$(GUARD) tests.test_ace_repairs
+	$(GUARD) tests.test_stall
+	$(GUARD) tests.test_parse_problem
+	$(GUARD) tests.test_launch_state
+
+# testX and the protected challenge stay closed: run ONLY when Guille
+# opens testX for the final experiments; agents never run this target.
+# Holds every check that reads testX (partition/pool regeneration, the
+# eager X loader) or the protected challenge set. Deliberately unguarded.
+test-final:
+	python -m pytest -q tests/test_coverage_final.py
+	python -m tests.test_launch_state_final
 	python -m tests.test_ace_x_eval
+	python -m tests.test_ace_repair_loop_final
 	python -m tools.data.make_pool --check
 	python -m tools.data.make_partitions --check
 
 # Rocq transport layer (private warm server, deadlines, reply cap,
 # recycling, prefix memo): a few seconds of Rocq, no API calls.
 test-rocq:
-	python -m pytest -q tests/test_coverage.py -k live
-	python -m pytest -q tests/test_ace_mechanisms.py -k live
-	python -m tests.test_change_control_rocq
-	python -m tests.test_rocq_server
+	$(GUARD) pytest -q tests/test_ace_mechanisms.py -k live
+	$(GUARD) tests.test_change_control_rocq
+	$(GUARD) tests.test_rocq_server
 
 # Byte-for-byte parity of the bridge against archived compute calls
 # (`cache_mode: replay` never re-executes Rocq; this does). Doubles as
@@ -95,25 +115,25 @@ launches:
 	python -m tools.maintenance.stop_launches list
 
 test-standard:
-	delphyne run commands/prove_one_standard.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_standard.exec.yaml --cache --no-header
 
 test-agentic:
-	delphyne run commands/prove_one_agentic.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_agentic.exec.yaml --cache --no-header
 
 test-probing:
-	delphyne run commands/prove_one_probing.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_probing.exec.yaml --cache --no-header
 
 test-luna:
-	delphyne run commands/prove_one_luna.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_luna.exec.yaml --cache --no-header
 
 test-ace:
-	delphyne run commands/prove_one_ace.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_ace.exec.yaml --cache --no-header
 
 # Hint-on-error generator replayed against a COPY of the luna smoke's
 # cache: proves its prompts are byte-identical to the baseline's when
 # no hint fires (`cache_mode: replay` in the yaml raises on a miss).
 test-ace-trig:
-	delphyne run commands/prove_one_ace_triggered.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_ace_triggered.exec.yaml --cache --no-header
 
 regen-ace-trig-cache:
 	cp commands/cache/prove_one_luna.exec.yaml commands/cache/prove_one_ace_triggered.exec.yaml
@@ -121,7 +141,7 @@ regen-ace-trig-cache:
 # Stall-rule prover with the rule off, replayed against a COPY of the
 # luna smoke's cache: byte-identical prompts when no rule is set.
 test-stall:
-	delphyne run commands/prove_one_stall.exec.yaml --cache --no-header
+	$(GUARD) delphyne run commands/prove_one_stall.exec.yaml --cache --no-header
 
 regen-stall-cache:
 	cp commands/cache/prove_one_luna.exec.yaml commands/cache/prove_one_stall.exec.yaml
@@ -573,12 +593,38 @@ clean-experiments:
 test-unit: agents-check
 
 agents-check:
-	python -m tools.maintenance.agents_check --check
+	$(GUARD) tools.maintenance.agents_check --check
 
 # Install the checked-in Codex profile as ~/.codex/omphalos.config.toml,
 # then work with `codex -p omphalos`.
 codex-setup:
 	python -m tools.maintenance.codex_setup
+
+# The thesis document (latex-thesis/README.md). Agents may compile it but never edit
+# it. A TeX Live under ~/tools/texlive, if present, wins over the system one.
+.PHONY: thesis thesis-watch thesis-clean thesis-doctor thesis-import thesis-guard-setup
+THESIS_TEX_PATH := $(firstword $(wildcard $(HOME)/tools/texlive/*/bin/x86_64-linux))
+THESIS_ENV := PATH="$(if $(THESIS_TEX_PATH),$(THESIS_TEX_PATH):)$$PATH"
+
+thesis:
+	cd latex-thesis && $(THESIS_ENV) latexmk
+	@echo "PDF: latex-thesis/build/thesis.pdf"
+
+thesis-watch:
+	cd latex-thesis && $(THESIS_ENV) latexmk -pvc -view=none
+
+thesis-clean:
+	find latex-thesis/build -mindepth 1 ! -name '.*' -delete
+
+thesis-doctor:
+	$(THESIS_ENV) python -m tools.maintenance.thesis_setup doctor
+
+thesis-import:
+	@test -n "$(ZIP)" || { echo "usage: make thesis-import ZIP=/path/to/template.zip"; exit 2; }
+	python -m tools.maintenance.thesis_setup import "$(ZIP)"
+
+thesis-guard-setup:
+	python -m tools.maintenance.thesis_setup guard
 
 # Ladon, the overnight improvement loop (ladon/README.md).
 -include ladon/ladon.mk

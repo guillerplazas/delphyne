@@ -1,4 +1,9 @@
-"""Control-flow tests for verified repair, independent episodes and leakage."""
+"""Control-flow tests for verified repair and independent episodes.
+
+Runs in the testX-free `make test-unit`. The holdout-protection check
+reads the protected challenge manifest, so it lives in
+`test_ace_repair_loop_final.py` (`make test-final`).
+"""
 
 from runtime.paths import OMPHALOS_ROOT
 
@@ -7,12 +12,11 @@ from runtime.paths import OMPHALOS_ROOT
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from unittest.mock import patch
 
 
 import experiments.ace.ace_adaptation as ad  # noqa: E402
-from tools.data.ace_review_benchmark import assert_training_allowed, load  # noqa: E402
 from prove_ace import Reflection  # noqa: E402
 
 ROOT = OMPHALOS_ROOT
@@ -94,19 +98,6 @@ def test_repair_loop() -> None:
     assert not ad.VARIANTS["x3-offline"].repair_rounds
 
 
-def test_protection() -> None:
-    assert_training_allowed(list(ad.POOLS["trainX"]))
-    manifest = load()
-    problem = next(iter(cast(dict[str, Any], manifest["problems"])))
-    try:
-        assert_training_allowed([problem])
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("holdout must be rejected by training")
-
-
 if __name__ == "__main__":
     test_repair_loop()
-    test_protection()
-    print("ACE repair loop and holdout protection tests passed")
+    print("ACE repair loop tests passed")

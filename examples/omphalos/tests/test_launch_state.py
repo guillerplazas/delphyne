@@ -2,9 +2,11 @@
 Unit tests for the launch layer (`experiments/common/omphalos_launch.py`):
 ground-truth status rebuilds, launch locks and stream slots.
 
-Pure Python — no Rocq, no API — part of `make test-unit`. The rebuild
-identity test runs against the archived `x_validation_agentic`
-directory *read-only* (`write=False`) when it is present.
+Pure Python — no Rocq, no API — part of the testX-free `make test-unit`,
+which runs it under the development-only guard. The rebuild identity
+check on the archived `x_validation_agentic` run needs the X config
+class, whose module eagerly loads testX: it lives in
+`test_launch_state_final.py` (`make test-final`).
 """
 
 from runtime.paths import OMPHALOS_ROOT
@@ -72,36 +74,15 @@ def test_ground_truth_rules() -> None:
         assert ol.ground_truth(big) == "done"
 
 
-def test_rebuild_identity_on_archived_run() -> None:
-    """A finished archived run must need zero changes (read-only)."""
-    run = _OMPHALOS_DIR / "experiments" / "output" / "x_validation_agentic"
-    if not (run / "experiment.yaml").exists():
-        print("  (archived run not present; skipped)")
-        return
-    import experiments.common.minif2f_x as x
-
-    import delphyne as dp
-
-    exp = ol.OmphalosExperiment(
-        config_class=x.XAgenticConfig,
-        context=dp.workspace_execution_context(
-            str(
-                _OMPHALOS_DIR
-                / "experiments/baselines/x_validation_experiment.py"
-            )
-        ),
-        configs=None,
-        output_dir="experiments/output/x_validation_agentic",
-    )
-    delta = exp.rebuild(write=False)
-    assert delta.counts.get("done", 0) == 80, delta.counts
-    assert not delta.changes, delta.changes
-
-
 def test_retry_failed_sets_exception_aside() -> None:
-    import experiments.common.minif2f_x as x
+    # Any registered config class exercises the retry bookkeeping; the
+    # original-partition one avoids the eager X loader.
+    import experiments.common.miniF2F_bench as mf
 
     import delphyne as dp
+
+    def naming(c: mf.AgenticConfig, _: object) -> str:
+        return f"{c.bench_name}_seed{c.seed}"
 
     with tempfile.TemporaryDirectory(
         dir=_OMPHALOS_DIR / "experiments" / "output"
@@ -110,16 +91,26 @@ def test_retry_failed_sets_exception_aside() -> None:
         # not exist yet, so point it at a fresh subdirectory.
         rel = str((Path(tmp) / "run").relative_to(_OMPHALOS_DIR))
         exp = ol.OmphalosExperiment(
-            config_class=x.XAgenticConfig,
+            config_class=mf.AgenticConfig,
             context=dp.workspace_execution_context(
                 str(
                     _OMPHALOS_DIR
                     / "experiments/baselines/x_validation_experiment.py"
                 )
             ),
-            configs=[x.x_config("imo_1960_p2", 0, max_dollar_budget=0.1)],
+            configs=[
+                mf.AgenticConfig(
+                    bench_name=next(iter(mf.TRAIN_PROBLEMS)),
+                    model_name="gpt-5.6-luna",
+                    temperature=None,
+                    toolset="core",
+                    num_requests=32,
+                    seed=0,
+                    max_dollar_budget=0.1,
+                )
+            ],
             output_dir=rel,
-            config_naming=x.x_config_name,
+            config_naming=naming,
         )
         exp.load()
         state_names = list(exp.get_status().keys())

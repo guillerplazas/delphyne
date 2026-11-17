@@ -9,9 +9,11 @@ Part of `make test-unit`.
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 
 import tools.analysis.ace_diagnosis as dg  # noqa: E402
+import tools.data.ace_review_benchmark as ace_review_benchmark  # noqa: E402
 from tools.analysis.cell_records import CellRecord  # noqa: E402
 from tools.analysis.failure_analysis import Verdict  # noqa: E402
 
@@ -95,10 +97,26 @@ def test_turns_of_cache_pairs_messages_with_verdicts() -> None:
             ("__compute__", "success: true\n"),
         ]
     )
-    with tempfile.TemporaryDirectory() as tmp:
+    # The holdout check reads the protected challenge manifest, so the
+    # testX-free suite records the call; the real check runs in
+    # `test_ace_repair_loop_final.py` (`make test-final`).
+    protected: list[list[str]] = []
+
+    def record(names: list[str]) -> None:
+        protected.append(list(names))
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(
+            ace_review_benchmark,
+            "assert_training_allowed",
+            new=record,
+        ),
+    ):
         cache = Path(tmp) / "cache.yaml"
         cache.write_text(text)
         turns = dg.turns_of_cache(cache)
+    assert protected == [[Path(tmp).name.split("__")[0]]], protected
     assert [t.cited for t in turns] == [
         ("rocq-00006", "rocq-00010"),
         (),
