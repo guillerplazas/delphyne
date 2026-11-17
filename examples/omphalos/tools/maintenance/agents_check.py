@@ -5,9 +5,9 @@ Since 2026-09-08 omphalos is worked on from both Claude Code and Codex
 CLI. Neither harness reads the other's files, so the shared state is
 held together by three symlinks and one config file:
 
-1. `AGENTS.md` is the canonical instruction file in each of the three
+1. `AGENTS.md` is the canonical instruction file in each of the four
    scopes (repository root, `examples/omphalos`, `examples/omphalos/
-   ladon`), and `CLAUDE.md` beside it is a symlink to it. Claude Code
+   ladon`, `examples/omphalos/latex-thesis`), and `CLAUDE.md` beside it is a symlink to it. Claude Code
    auto-loads `CLAUDE.md`, Codex auto-loads `AGENTS.md`, and both get
    the same bytes.
 2. `memory/` holds the durable cross-session facts, and Claude Code's
@@ -21,22 +21,42 @@ turns a link into a regular file, the two names drift apart, and the
 next session on the other harness reads stale instructions without any
 error. Hence this guard, in `make test-unit`. It makes no API calls and
 does not need either CLI installed.
+
+It also confirms that both adapters of the thesis guard are in place (see
+`thesis_guard.py`), since removing one would otherwise go unnoticed.
+
+Three checks keep the instruction text from regrowing (2026-11-17, context
+cuts step 3, `docs/context_cuts_discussion_20261116.md` §9):
+
+- Scope bytes. Codex concatenates every `AGENTS.md` from the repository
+  root down to the working directory and silently drops whatever exceeds
+  `project_doc_max_bytes`. The omphalos profile and the base config set
+  65,536; a session without either uses the 32,768 default. Above 32,768 a
+  scope warns; above 60,000 it fails.
+- Memory index. `memory/MEMORY.md` holds one short tagged line per memory,
+  pointing at an existing file, plus section headings; nothing else.
+- Stale labels. No "Current/Active authorization" or "Latest" heading and no
+  "see above/below" in any `AGENTS.md`: such phrases once made closed
+  campaigns read as live rules.
 """
 
 from runtime.paths import OMPHALOS_ROOT
+from tools.maintenance.thesis_guard import THESIS_ROOT, WRITABLE_DIRS
+from tools.maintenance.thesis_setup import GUARD_SCRIPT, hook_installed
 
 import argparse
 import re
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 OMPHALOS = OMPHALOS_ROOT
 REPO = OMPHALOS.parent.parent
 HOME = Path.home()
 
-# The three directories that carry an AGENTS.md / CLAUDE.md pair.
-SCOPES: tuple[Path, ...] = (REPO, OMPHALOS, OMPHALOS / "ladon")
+# The directories that carry an AGENTS.md / CLAUDE.md pair.
+SCOPES: tuple[Path, ...] = (REPO, OMPHALOS, OMPHALOS / "ladon", THESIS_ROOT)
 
 MEMORY = OMPHALOS / "memory"
 CLAUDE_MEMORY = (
@@ -49,6 +69,20 @@ GIT_EXCLUDE = REPO / ".git" / "info" / "exclude"
 # A token-shaped literal: long, unbroken, not a filesystem path.
 _SECRET_RE = re.compile(r"sk-[A-Za-z0-9]|[A-Za-z0-9_\-]{40,}")
 
+# Codex's default `project_doc_max_bytes`, which still applies to a session
+# started without the omphalos profile or the base-config override.
+SCOPE_WARN_BYTES = 32_768
+# Fail with a margin below the 65,536 set in `.codex/config.toml`.
+SCOPE_FAIL_BYTES = 60_000
+
+INDEX_LINE_MAX = 160
+_INDEX_LINE_RE = re.compile(r"^- \[[^\]]+\]\(([^)\s]+\.md)\) — \[[^\]]+\] \S")
+_STALE_HEADING_RE = re.compile(
+    r"^#+ .*\b(current authori[sz]ation|active authori[sz]ation|latest)\b",
+    re.IGNORECASE,
+)
+_STALE_REFERENCE_RE = re.compile(r"\bsee (above|below)\b", re.IGNORECASE)
+
 
 @dataclass
 class Report:
@@ -56,12 +90,16 @@ class Report:
 
     problems: list[str]
     notes: list[str]
+    warnings: list[str] = field(default_factory=list[str])
 
     def fail(self, msg: str) -> None:
         self.problems.append(msg)
 
     def note(self, msg: str) -> None:
         self.notes.append(msg)
+
+    def warn(self, msg: str) -> None:
+        self.warnings.append(msg)
 
 
 def check_instruction_files(report: Report) -> None:
@@ -174,6 +212,144 @@ def check_git_exclude(report: Report) -> None:
         report.note(".git/info/exclude: local-only files excluded")
 
 
+def check_thesis_guard(report: Report) -> None:
+    """Agents stay out of the thesis on both harnesses."""
+    if not GUARD_SCRIPT.is_file():
+        report.fail(f"{GUARD_SCRIPT} is missing")
+    if (HOME / ".claude").is_dir():
+        if hook_installed():
+            report.note("Claude Code: thesis guard hook installed")
+        else:
+            report.fail(
+                "Claude Code thesis guard hook is not installed; "
+                "run `make thesis-guard-setup`"
+            )
+    else:
+        report.note("~/.claude absent: thesis guard hook not checked")
+    try:
+        profile = tomllib.loads(CODEX_PROFILE.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return  # check_codex_profile has already reported this
+    rules = (
+        profile.get("permissions", {})
+        .get("omphalos", {})
+        .get("filesystem", {})
+    )
+    wanted = {str(THESIS_ROOT): "read"}
+    wanted |= {str(THESIS_ROOT / name): "write" for name in WRITABLE_DIRS}
+    active = profile.get("default_permissions") == "omphalos"
+    if "sandbox_mode" in profile or not active:
+        report.fail(
+            ".codex/config.toml must set default_permissions and not "
+            "sandbox_mode, or Codex ignores the thesis rule"
+        )
+    elif any(rules.get(path) != mode for path, mode in wanted.items()):
+        report.fail(
+            f".codex/config.toml: thesis rules must be exactly {wanted}"
+        )
+    else:
+        report.note("Codex profile: thesis read-only outside working dirs")
+
+
+def scope_chain(scope: Path, scopes: Sequence[Path]) -> list[Path]:
+    """The `AGENTS.md` files Codex concatenates when working in `scope`."""
+    return [
+        s / "AGENTS.md"
+        for s in sorted(scopes, key=lambda p: len(p.parts))
+        if scope == s or scope.is_relative_to(s)
+    ]
+
+
+def check_scope_bytes(
+    report: Report,
+    scopes: Sequence[Path] = SCOPES,
+    repo: Path = REPO,
+    warn_at: int = SCOPE_WARN_BYTES,
+    fail_at: int = SCOPE_FAIL_BYTES,
+) -> None:
+    """Each scope's concatenated `AGENTS.md` stays below the Codex limit."""
+    for scope in scopes:
+        if scope == repo:
+            continue  # its chain is a prefix of every other chain
+        chain = scope_chain(scope, scopes)
+        size = sum(f.stat().st_size for f in chain if f.is_file())
+        rel = scope.relative_to(repo)
+        if size > fail_at:
+            report.fail(
+                f"{rel}: AGENTS.md chain is {size:,} B, over {fail_at:,}; "
+                f"cut or move text (Codex truncates silently)"
+            )
+        elif size > warn_at:
+            report.warn(
+                f"{rel}: AGENTS.md chain is {size:,} B, over Codex's default "
+                f"{warn_at:,}; a session without `-p omphalos` and without "
+                f"the base-config override is truncated"
+            )
+        else:
+            report.note(f"{rel}: AGENTS.md chain {size:,} B")
+
+
+def check_memory_index(
+    report: Report,
+    memory: Path = MEMORY,
+    max_len: int = INDEX_LINE_MAX,
+) -> None:
+    """One short tagged line per memory, each pointing at an existing file."""
+    index = memory / "MEMORY.md"
+    if not index.is_file():
+        return  # check_memory has already reported this
+    bad = 0
+    for lineno, line in enumerate(index.read_text().splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = _INDEX_LINE_RE.match(line)
+        where = f"memory/MEMORY.md:{lineno}"
+        if match is None:
+            report.fail(
+                f"{where}: not `- [Title](file.md) — [tag] hook`; "
+                f"the index holds pointers only"
+            )
+            bad += 1
+        elif not (memory / match.group(1)).is_file():
+            report.fail(f"{where}: {match.group(1)} does not exist")
+            bad += 1
+        elif len(line) > max_len:
+            report.fail(
+                f"{where}: {len(line)} characters, over {max_len}; "
+                f"move detail into the memory file"
+            )
+            bad += 1
+    if not bad:
+        report.note(f"memory/MEMORY.md: tagged lines <= {max_len} chars")
+
+
+def check_stale_labels(
+    report: Report, scopes: Sequence[Path] = SCOPES, repo: Path = REPO
+) -> None:
+    """No campaign label or positional reference that can go stale."""
+    bad = 0
+    for scope in scopes:
+        agents = scope / "AGENTS.md"
+        if not agents.is_file():
+            continue
+        rel = agents.relative_to(repo)
+        for lineno, line in enumerate(agents.read_text().splitlines(), 1):
+            if _STALE_HEADING_RE.match(line):
+                report.fail(
+                    f"{rel}:{lineno}: heading labels a campaign as current; "
+                    f"keep one dated *In force* block, closed blocks in history"
+                )
+                bad += 1
+            if _STALE_REFERENCE_RE.search(line):
+                report.fail(
+                    f"{rel}:{lineno}: 'see above/below' goes stale; name the "
+                    f"section instead"
+                )
+                bad += 1
+    if not bad:
+        report.note("AGENTS.md files: no stale labels")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -193,8 +369,14 @@ def main() -> int:
     check_memory(report)
     check_codex_profile(report)
     check_git_exclude(report)
+    check_thesis_guard(report)
+    check_scope_bytes(report)
+    check_memory_index(report)
+    check_stale_labels(report)
     for note in report.notes:
         print(f"ok   {note}")
+    for warning in report.warnings:
+        print(f"WARN {warning}")
     for problem in report.problems:
         print(f"FAIL {problem}")
     if report.problems:

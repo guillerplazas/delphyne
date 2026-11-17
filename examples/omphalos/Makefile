@@ -46,6 +46,7 @@ test-unit:
 	$(GUARD) pytest -q tests/test_ace_mechanisms.py -k "not live"
 	$(GUARD) pytest -q tests/test_thesis_guard.py tests/test_thesis_setup.py
 	$(GUARD) pytest -q tests/test_guarded.py
+	$(GUARD) pytest -q tests/test_agents_check.py
 	$(GUARD) pytest -q tests/test_ace_models.py
 	$(GUARD) pytest -q tests/test_ace_contenders.py
 	$(GUARD) tests.test_change_control
