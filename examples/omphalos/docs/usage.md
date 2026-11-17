@@ -20,7 +20,9 @@ Claude Code uses the shared AGENTS files through CLAUDE symlinks. Codex reads
 `memory/MEMORY.md` at session start; `make codex-setup` installs its checked-in
 profile for `codex -p omphalos`. Both harnesses use the same commands below.
 Credentials remain in the environment, never in documentation or profiles.
-Ladon nights are the explicit Claude-only exception; see
+Ladon v2 is one CLI usable from both harnesses, but it depends on Codex: its
+model calls go through the Codex app-server login (a Claude provider is future
+work). The legacy Claude-only nights are retired; see
 [its instructions](../ladon/AGENTS.md).
 
 ## Strategies, policies and demonstrations
@@ -73,11 +75,12 @@ filenames and cross-template includes keep their query-based names.
 
 ```sh
 # Cached/local checks and offline reports
-make test-unit
+make test-unit                  # testX-free, guarded (part of make test)
 make test-rocq
 make bridge-parity
 make bench-rocq
-make reprice
+make reprice                    # bare form reads testX archives: Guille only;
+                                # agents reprice an explicit output root
 python -m tools.analysis.decision_audit
 python -m tools.analysis.failure_analysis --help
 make ace-x-status
@@ -105,6 +108,26 @@ The Rocq bridge uses private warm servers, stable augmented paths, deadlines,
 reply bounds, memory limits and prefix/check memoization. `GoalCaps` remains
 an explicit off-by-default legacy treatment. Whole-operation `ToolLimits`
 in grounded search bounds different work from a single RPC timeout.
+
+Launcher and runtime details (moved from `AGENTS.md`, 2026-11-17):
+
+- Every experiment script ends in `ol.OmphalosExperiment(...).run_cli()`
+  (`experiments/common/omphalos_launch.py`). Supervision kills a broken pool
+  as a group, rebuilds statuses from `configs/*/result.yaml` and retries the
+  attempt; each worker has an address-space limit; exports are lean. Several
+  experiments may launch at once: `run --wait` queues for slots.
+- Rocq transport: `runtime/rocq_server.py` runs a private warm `pet-server`
+  per process, with stable augmented paths under `.rocq_cache/aug/`,
+  deadlines, a reply cap, `RLIMIT_AS`, recycling and a prefix memo. The
+  socket transport is the default; `OMPHALOS_PET_MODE=stdio` is the archived
+  one. A bridge change must also keep `make test-rocq` green.
+- Goal caps (`pytanque_utils.GoalCaps`, `XAgenticConfig.goal_caps`) are the
+  pre-registered treatment `experiments/ablations/x_goalcap_experiment.py`;
+  `tools/analysis/goal_cap_audit.py` sizes the constants offline.
+- Machine: `ssh i34-gpu01` (64 cores / 219 GB, shared, no sudo, no user
+  systemd), conda env `guille`. ACE X targets inherit `OMPHALOS_MAX_STREAMS`
+  unless `WORKERS` or `ACE_X_WORKERS` is set explicitly; per-prover memory
+  limits are unchanged by the 24-worker/32-slot review profile.
 
 ## Budgets and cache compatibility
 
@@ -137,7 +160,7 @@ in grounded search bounds different work from a single RPC timeout.
 | Original train/validation/test | Historical frontier and API studies; preserve their recorded configurations and exposure history |
 | trainX | Development and adaptation at Luna's cost class |
 | validationX | Development/selection after repeated use, not fresh confirmation |
-| testX | One explicitly chosen look per headline arm; not a failure-mining pool |
+| testX | Final held-out partition, closed until Guille opens it for the final experiments; agents use only the aggregate counts in `benchmarks/final_partition_summary.json` |
 | Frozen ACE challenge | 88 previously unexposed problems at registration; protected against subsequent tuning |
 | Frozen Mathd reserve | 166 reserved problems; do not expose through adaptation or diagnostics |
 | ladonX | Ladon selection only; its loop does not run testX |
@@ -147,8 +170,9 @@ Keep whole theorem families together. Demonstration/training solutions must
 not enter protected evaluation prompts; existing example eligibility checks
 remain part of the suite. Do not regenerate partitions during routine cleanup.
 
-For future non-Ladon decisions, use **two-sided p<0.10** and report 90%
-descriptive intervals, effect sizes, total panel cost, cost per qualified
+For new decisions, omphalos and Ladon alike, use **two-sided p<0.10** with
+exact theorem-clustered tests, preregistered, Holm within a declared family,
+and report 90% descriptive intervals, effect sizes, total panel cost, cost per qualified
 solve and coverage. Match all expected cells, retain platform failures in the
 denominator, and cluster repeated seeds and duplicate theorem families.
 Five all-favorable independent discordances can meet this significance
@@ -156,8 +180,12 @@ threshold (four one-sided); this is not a statistical-power guarantee.
 
 The original ACE review retains p<0.05/95% intervals and its >=5-point
 improvement requirement. The bounded study already used p<0.10/90% intervals.
-Historical decisions stay identified by their original rules. Ladon remains
-p<0.05 until its deferred grouping correction; see open hint #120.
+Historical decisions stay identified by their original rules: legacy Ladon
+nights were judged at p<0.05 and are not re-judged (hint #120, closed
+2026-09-21, moved Ladon v2 to clustered alpha=0.10). Rigor comes from
+replication: a training or pilot result at p<0.10 only earns a validation
+run; statistical support needs p<0.10 on an independent panel
+(validationX); changing a default also needs Guille.
 
 Use `tools.analysis.paired_evaluation` for new grouped comparisons. Older
 reporting scripts expose historical descriptive comparisons; pooling seeds
@@ -166,14 +194,22 @@ Changing alpha does not change a cost budget or a minimum useful effect.
 
 Prices are recomputed from recorded tokens using dated entries in
 `runtime/model_registry.py`. Prepend rate changes; never rewrite old rates.
-Distinguish billed-at-the-time costs from later repricing. `make reprice`
-must pass; dated-rate differences in its output are expected.
+Distinguish billed-at-the-time costs from later repricing. Bare `make reprice`
+reads every archive, testX ones included, so agents reprice an explicit
+output root instead (as in the coverage cycle below); dated-rate differences
+in its output are expected. The aggregate run is for Guille once testX opens.
 
 ## Verification and local records
 
 Before handing back code, run Ruff on touched Python files, Omphalos
 `make test`, direct `pyright -p examples/omphalos` and repository-root
-`make pyright`. A failure elsewhere is reported separately rather than
+`make pyright`. `make test` is testX-free: every Python step runs through
+`tools/maintenance/guarded.py`, which installs the
+`runtime/development_only.py` guard (it raises on any testX, protected
+challenge or mixed-scope path and on importing the eager X loader).
+`make test-final` holds the checks that need testX or the challenge
+(partition and pool regeneration, loader-dependent tests); only Guille runs
+it, when he opens testX for the final experiments. A failure elsewhere is reported separately rather than
 silently changing another example. Verifier changes also need meaningful
 bridge-parity cases; a first-three sample may miss multi-goal behavior.
 
@@ -217,7 +253,8 @@ Campaign findings and the final comparison are recorded in
 
 ### Development-only coverage cycle (2026-09-11)
 
-Guille forbids further testX access. Use
+Guille forbids further testX access (the standing rule is in `AGENTS.md`,
+*In force*). Use
 `python -m experiments.coverage_cycle_experiment` and
 `make test-coverage-cycle`; these install the development-only guard before
 imports. The shared minif2f_x module eagerly reads testX and is forbidden
@@ -232,6 +269,8 @@ limits, manifests and interpretation. Existing policies remain the defaults.
 
 The initial planning `make ladon-status` check was found to import the eager
 X loader before the guard existed, reading testX's path list and checking
-file existence. No theorem contents/results were read or used. The guarded
-runner blocks this path. Inspect Ladon night metadata directly; do not call
-its status CLI under the testX closure. See campaign access_incident.json.
+file existence. No theorem contents/results were read or used. See campaign
+access_incident.json. Since then the legacy CLI imports `ladon.bench` lazily
+(commit 8349f949), and since 2026-11-16 `make ladon-status` and
+`make ladon-report` run through the guarded runner on both the legacy and
+v2 paths, so they are safe to call; `tests/test_ladon_isolation.py` pins this.

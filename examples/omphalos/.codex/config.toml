@@ -11,11 +11,34 @@
 
 model_reasoning_effort = "xhigh"
 approval_policy = "on-request"
-sandbox_mode = "workspace-write"
+default_permissions = "omphalos"
 
-[sandbox_workspace_write]
+# Codex concatenates every AGENTS.md from the repository root down to the
+# working directory and silently truncates the result at this many bytes
+# (default 32768). In `ladon/` the three files came within 438 B of that
+# default (2026-11-16), and an earlier truncation hid all Ladon rules.
+# 64 KiB removes the cliff; the context cuts and the byte check still apply
+# (docs/context_cuts_20261116.md). Ladon v2's own model is unaffected: it
+# sets 0 itself (ladon/v2/codex.py).
+project_doc_max_bytes = 65536
+
+# Workspace writes, like the `workspace-write` sandbox this replaced in order
+# to express the thesis rule below. Do not add `sandbox_mode` to any Codex
+# config layer: Codex would then silently ignore this whole profile.
+[permissions.omphalos]
+extends = ":workspace"
+
 # Experiments call the OpenAI API; without this every sweep fails.
-network_access = true
+[permissions.omphalos.network]
+enabled = true
+
+# Guille writes the thesis personally (latex-thesis/AGENTS.md). Same paths as
+# tools/maintenance/thesis_guard.py, the Claude Code adapter.
+[permissions.omphalos.filesystem]
+"/home/guille/anaconda3/envs/guille/delphyne/examples/omphalos/latex-thesis" = "read"
+"/home/guille/anaconda3/envs/guille/delphyne/examples/omphalos/latex-thesis/generated" = "write"
+"/home/guille/anaconda3/envs/guille/delphyne/examples/omphalos/latex-thesis/review" = "write"
+"/home/guille/anaconda3/envs/guille/delphyne/examples/omphalos/latex-thesis/build" = "write"
 
 [shell_environment_policy]
 inherit = "all"

@@ -67,18 +67,35 @@ Scripts run as packages from this directory, for example
 - [Usage](docs/usage.md): current commands and evaluation conventions.
 - [ACE findings](docs/ace_review.md): the completed review and bounded study.
 - [Thesis proposal](docs/thesis_proposal.md): the dated original research plan.
-- Local-only [PROGRESS](PROGRESS.md): curated milestones and outcomes.
-- Local-only [thesis decisions](docs/thesis_decisions.md): design alternatives,
-  evidence, trade-offs and corrected interpretations for writing.
-- Local-only [HINTS](HINTS.md): unresolved improvements only;
-  [closed hints](docs/CLOSED_HINTS.md) preserve their outcomes and IDs.
+- [Thesis document](latex-thesis/README.md): the LaTeX project, build commands and the
+  rule that agents propose changes instead of editing it.
 - Local-only [LINKS](docs/LINKS.md): references still needing study.
+
+### Where things are recorded
+
+Each record has one job. An idea starts in HINTS; trying it is logged in
+PROGRESS; its outcome closes it into CLOSED_HINTS; its audited figures go to
+memory; the full evidence stays in the reports. The files marked *local* are
+gitignored.
+
+| File | Answers | Contains | Does not contain |
+|---|---|---|---|
+| [HINTS.md](HINTS.md) (local) | What could we try next? | Open hints: hypothesis, motivation, priority (newest first) | Results of finished sub-experiments (link them) |
+| [PROGRESS.md](PROGRESS.md) (local) | What did we decide or try, and why? | Dated decision log: changes, ideas tried (including rejected and retracted ones), rationale, trade-offs, a one-line outcome with a link. Earlier months in [docs/progress/](docs/progress/) | Result tables, 8-decimal costs, authorization text, check lists |
+| [docs/CLOSED_HINTS.md](docs/CLOSED_HINTS.md) (local) | What happened to each idea? | Closed hints with ID, outcome and evidence link | Open work |
+| [memory/](memory/MEMORY.md) (local) | What is the audited result, so it is not redone? | One file per campaign or fact, with a status tag; a grouped index | Current rules (those are in `AGENTS.md`) |
+| [docs/*_authorizations_history.md](docs/omphalos_authorizations_history.md) | Exactly what was permitted, and when? | Closed authorizations (budgets, scope), verbatim | Outcomes (link the report) |
+| [docs/thesis_decisions.md](docs/thesis_decisions.md) (local) | What does the thesis argue, on which evidence? | Thesis-level decisions and their evidence boundary | The campaign diary |
+| `report/`, `docs/*_report.md`, campaign READMEs | Where is the full evidence? | Complete results, denominators, costs | — |
+| `AGENTS.md` (each scope) | What must an agent do now? | Rules in force, present tense | History (moved to the authorization histories) |
+| [archive/](archive/) | What did a file say before curation? | Uncurated originals, such as `archive/progress-08-09.md` | — |
 
 Both Claude Code and Codex use the canonical `AGENTS.md` instructions and
 shared `memory/` index. `CLAUDE.md` is a symlink, never a second copy.
 `make codex-setup` installs the existing profile; `make agents-check`
-checks the shared setup. Ladon nights remain Claude-only; both harnesses
-can inspect their records and run deterministic tests.
+checks the shared setup. Ladon v2 runs from either harness but depends on
+Codex: its model calls go through the Codex app-server login (a Claude provider
+is future work). The legacy Claude-only nights are retired.
 
 ## Provenance
 

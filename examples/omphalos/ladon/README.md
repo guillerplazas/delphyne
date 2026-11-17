@@ -93,8 +93,8 @@ Paired per (problem, seed) against `experiments/output/x_ladon_agentic`:
 - Screen tier: the arm continues to seed 1 unless seed 0 already lost
   four net cells or failed four cells.
 
-testX is never run by Ladon. A KEEP's report asks you to authorise
-the one testX look.
+(Legacy, retired.) testX is never run by Ladon. A KEEP's report asked you to
+authorise the one testX look; testX is now closed (see `AGENTS.md`).
 
 ## What Ladon may and may not touch
 

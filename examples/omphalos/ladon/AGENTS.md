@@ -1,76 +1,76 @@
 # AGENTS.md — examples/omphalos/ladon
 
-Ladon is the autonomous overnight loop (`README.md` here). Canonical
+Ladon is the autonomous research loop (`README.md` here). Canonical
 file for every agent harness; `CLAUDE.md` here is a symlink to it.
-Rules for any interactive session working in or around it:
 
-## Ladon v2 supersedes new-run instructions below (2026-09-21)
+**Precedence.** This file is the authority for Ladon work: anything inside
+`ladon/` and any Ladon campaign, from either harness. Its *In force* block
+governs there; the omphalos `../AGENTS.md` rules apply to Ladon only where
+this file says so. The Ladon v2 model itself never reads any `AGENTS.md`
+(`v2/codex.py` sets `project_doc_max_bytes=0`): it runs on fixed prompts in
+a read-only sandbox whose allow-list excludes `benchmarks/`.
 
-Guille approved implementing the audited redesign, including login-backed
-researcher **and solver** experiments, API fallback, and historical hint
-reassessment. Use `python -m ladon.v2` from either harness and read
-[`v2/README.md`](v2/README.md). Old nights are retired; legacy status/report
-are read-only. The Claude-only and p<0.05 rules below describe history.
+## In force (as of 2026-11-16)
 
-New trials: freeze sources and expected cells before inference; use the
-independent original-statement compiler/kernel check, complete panels,
-theorem-clustered alpha=0.10 inference and method-family sensitivity.
-Never treat missing usage as zero, retry an unresolved admission, relax
-isolation, or mix backends into one matched comparison. Subscription usage
-is API-equivalent normalization, not a cash charge. The optional API fallback
-shares one $25 ceiling across pilot stages and both model roles.
+- **Current Ladon is v2** (approved 2026-09-21): `python -m ladon.v2` from
+  either harness; read [`v2/README.md`](v2/README.md). Researcher and solver
+  decisions are login-backed through the Codex app server; the API backend
+  is an explicit opt-in. Legacy nights (2026-09-03 to 09-21, Claude Code
+  only) are retired; legacy `make ladon-status` / `ladon-report` remain
+  read-only and, like the v2 CLI, run under the testX guard
+  (`runtime/development_only.py`).
+- **No campaign is open.** Every earlier authorization is closed and its
+  unused allowances are retired. A new run needs Guille's explicit
+  authorization and its own registration (ceilings, cells, deadlines).
+- **Closed data**, applied from the omphalos *In force* block: testX and the
+  protected ACE challenge are never read, run or mixed into reports; Ladon
+  works on trainX/validationX (and the legacy ladonX). The full omphalos
+  testX rule applies, including: importing `experiments/common/minif2f_x.py`
+  counts as reading testX, and bare `make reprice` reads testX archives
+  (reprice an explicit output root). Aggregate testX metadata is in
+  `../benchmarks/final_partition_summary.json`.
+- **New trials:** freeze sources and expected cells before inference; use
+  the independent original-statement compiler/kernel check and complete
+  panels. Run qualification before optimization. Never treat missing usage
+  as zero (an unknown receipt blocks further inference in that trial), retry
+  an unresolved admission, relax isolation, or mix backends into one matched
+  comparison. Incomplete paired costs earn no economic verdict or finalist
+  status. A continuation carries its parent's ledger (admitted requests,
+  known and unknown costs) and consumed opportunities forward exactly once:
+  never add a parent's ledger again, never rerun a consumed cell as fresh.
+  Subscription usage is API-equivalent normalization, not a cash charge.
+  Each authorization sets its own API-fallback ceiling.
+- **Statistics**, the omphalos rule: two-sided alpha=0.10, exact
+  theorem-clustered tests with method-family sensitivity, 90% intervals,
+  preregistered, Holm within a declared family. A training result at
+  p<0.10 only earns validation; statistical support needs p<0.10 on an
+  independent panel; changing the default also needs Guille. Legacy nights
+  were judged at p<0.05 (`verdict.py`); those verdicts stand as history.
+- **Commits:** preserve failed and inconclusive candidates and evidence;
+  v2 commits only inside its isolated per-candidate research repositories,
+  which are not project commits. In the project repository, never commit
+  on your own initiative: commit only when Guille explicitly asks, following
+  his instructions; stage deliverables uncommitted (`git add -f`), local
+  tracking files stay unstaged. Changing the main/default implementation requires
+  Guille's review. No autonomous merging, pushing, publishing or default
+  promotion.
+- **Repair autonomy** (Guille, 2026-09-28): within an authorized campaign,
+  inspect, understand and fix routine failures, then continue the
+  registered plan. Fix routine failures yourself and record them; ask
+  Guille only about budget, scope, closed data or a change to the
+  registration. Record amendments before new inference, preserve consumed
+  opportunities and closed archives, and never make an unknown receipt
+  look known to advance a gate. New paid studies still need their own
+  authorization.
+- **Hint lifecycle:** HINTS contains unresolved work only. Closed entries
+  move to `docs/CLOSED_HINTS.md`; INSPECT/HUMAN remain pending. Allocate IDs
+  across both files, and preserve IDs when reopening.
+- **Verification:** `make ladon-test`, scoped Omphalos Pyright, root `make
+  pyright`, Ruff, `make agents-check`, and permitted Rocq/bridge-parity
+  checks. Never run `make test-final` (testX). Keep local tracking and
+  this file updated; never replace the `CLAUDE.md` symlink with a copy.
 
-The bounded pilot has at most 238 benchmark attempts (6 qualification,
-72 training, 160 validation) and two single-request research slots. Run
-qualification before optimization. Preserve failed/inconclusive candidates
-and evidence; commits are permitted only inside isolated research
-repositories. Changing the main/default implementation requires Guille's
-review. No autonomous merging, pushing, publishing, or default promotion.
-testX and ACE challenge are closed, including statements and mixed reports.
+## History
 
-Verify with `make ladon-test`, scoped Omphalos Pyright, root `make pyright`,
-Ruff, `make agents-check`, and permitted Rocq/bridge-parity checks. Do not
-run aggregate targets that access closed datasets to satisfy an old rule.
-Keep local tracking and canonical instructions updated; never replace the
-CLAUDE.md symlink with a copy.
-
-## Preserved legacy rules
-
-- **Nights run on Claude Code only** (decision 2026-09-08, the single
-  deliberate exception to the dual-harness rule in the root
-  `AGENTS.md`). `claude_driver.py` is built on that CLI's `-p` flag
-  surface (`--max-turns`, `--permission-mode`, `--allowedTools`, the
-  `stream-json` result envelope), on `--max-budget-usd` for the
-  per-session money cap, and on the Max-plan 5 h / 7 d rate windows that
-  decide when a night waits. None of that has a Codex equivalent that
-  has been measured, and the loop spends real money unattended, so it
-  was left alone rather than half-ported. A Codex session may read
-  Ladon, run `make ladon-status` / `ladon-report` / `ladon-test`, and
-  work on the arms Ladon produced — but never starts or resumes a
-  night, and never edits the driver expecting Codex to run it.
-- **Frozen for the loop, editable by Guille**: everything in this
-  directory except `nights/`. Ladon's guard rejects an arm that changes
-  Ladon; changes to the loop are made by hand, in daylight.
-- **Never edit a night in flight**: `HINTS.md`, `PROGRESS.md`, `docs/CLOSED_HINTS.md`,
-  `experiments/output/ladon_*` and `ladon/nights/<date>` are being
-  written by the running orchestrator (`make ladon-status`).
-- **Commits**: a KEEP commit (`Hint N: …`, co-authored by Ladon) is
-  the one standing exception to "leave changes uncommitted — Guille
-  commits", authorised 2026-09-02 for Ladon nights only. Interactive
-  sessions still never commit.
-- **testX** stays a human decision: the report recommends a look; the
-  loop never runs it.
-- Decision rules live in `verdict.py` and are quoted in `LADON.md`;
-  change them in both places, never mid-night.
-- Verification before handing back: `make ladon-test` (in `make
-  test-unit`), `make pyright` at the repository root, `ruff format` /
-  `ruff check` on touched files, `make ladon-selftest` when the Claude
-  driver or the re-verifier changed (that one needs `claude` on PATH).
-
-- Hint lifecycle: HINTS contains unresolved work only. The orchestrator moves
-  KEEP/DISCARD entries to docs/CLOSED_HINTS.md; INSPECT/HUMAN remain pending.
-  Allocate IDs across both files, and preserve IDs when reopening. Both
-  interactive harnesses follow the same rule; dry nights use local copies.
-- Statistical migration is deferred by Guille (2026-09-09): retain Ladon's
-  current p<0.05 decision behavior until the repeated-seed grouping defect
-  is corrected separately (HINTS #120). Non-Ladon alpha is now 0.10.
+Closed Ladon campaigns (2026-09-21 to 2026-10-02), the verbatim v2 approval
+and the legacy rules: `../docs/ladon_authorizations_history.md`.
