@@ -66,7 +66,8 @@ Scripts run as packages from this directory, for example
 
 - [Usage](docs/usage.md): current commands and evaluation conventions.
 - [ACE findings](docs/ace_review.md): the completed review and bounded study.
-- [Thesis proposal](docs/thesis_proposal.md): the dated original research plan.
+- [Original thesis proposal](archive/thesis_proposal.md): obsolete (Hilbert
+  adaptation); kept as a legacy record only.
 - [Thesis document](latex-thesis/README.md): the LaTeX project, build commands and the
   rule that agents propose changes instead of editing it.
 - Local-only [LINKS](docs/LINKS.md): references still needing study.

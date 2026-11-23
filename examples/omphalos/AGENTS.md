@@ -3,11 +3,14 @@
 Complements the repo-root `AGENTS.md` with omphalos-specific rules.
 Canonical file for every agent harness; `CLAUDE.md` here is a symlink
 to it.
-Omphalos is Guille's Master's thesis project (`docs/thesis_proposal.md`):
-adapting the Hilbert method to Rocq on miniF2F, and evaluating Delphyne
-itself as the implementation platform. **Core domain: the control and
-budgeting mechanisms Delphyne offers** — cost, budgets and nuanced
-control are the subject of study, not an afterthought.
+Omphalos is Guille's Master's thesis project: an LLM agent that proves Rocq
+theorems from miniF2F, built on Delphyne, with two research threads, ACE
+(a playbook learned from experience) and Ladon (AutoResearch on the solver).
+**Core domain: the control and budgeting mechanisms Delphyne offers** — cost,
+budgets and nuanced control are the subject of study, not an afterthought.
+The original proposal (`archive/thesis_proposal.md`, a Hilbert adaptation) is
+obsolete and kept only as a legacy record: take no goals or research
+questions from it (Guille, 2026-11-17).
 
 ## Scope, objective, quality (Guille's standing instructions)
 
@@ -127,14 +130,22 @@ either.
 - **Original 20-problem partitions:** `gpt-5.6-luna`, `toolset="core"`,
   `reasoning_effort="medium"`, Responses API, `LUNA_DOLLAR_CAP = 0.05` per
   problem. Smoke test: `make test-luna` (cached, no API calls).
-- **X partitions:** the reference contract is **A0**, the ordinary agentic
-  pipeline with its assisted checker and no playbook: Luna, medium
-  reasoning, Responses API, 32 requests, a $0.10 stopping allowance
-  (`X_DOLLAR_CAP`, not a hard bill cap), 32,768 output tokens, `ReadSkill`
-  and `SearchRocq`. **B0** (plain checker) is a weaker comparator, never the
-  sole ordinary one. **O1** (online adaptive book, then frozen) is the best
-  measured recipe; it is not promoted. Do not describe X-partition
-  measurements as $0.05 runs.
+- **X partitions** (naming by Guille, 2026-11-18): the **baseline** is
+  **B0**, the simplest agent run on them: Luna, medium reasoning, Responses
+  API, 32 requests, a $0.10 stopping allowance (`X_DOLLAR_CAP`, not a hard
+  bill cap), 32,768 output tokens, `ReadSkill` and `SearchRocq`, proofs
+  checked exactly as written, no playbook. **A0** is the baseline plus
+  automatic completion (the assisted checker): never call it the baseline.
+  A new modification (a playbook, history resets, a stop rule) is tested
+  alone on the baseline, the one control, and merged with others only
+  afterwards. A configuration that stacks modifications is also compared
+  with each of its parts (a book on top of completion with A0), so a gain
+  is never credited to one of several changes. Report cost first, with
+  proofs beside it: savings are the thesis' main line, coverage the second.
+  **O1** (A0 plus the online adaptive book, then frozen) is the best
+  measured recipe; it is not promoted. Plain names live in
+  `tools/analysis/arm_names.py`. Do not describe X-partition measurements
+  as $0.05 runs.
 - **Historical names**, defined in the audit: flagship X3 (the X3 book on
   the bounded money+focused grounded controller), bounded money+focused,
   polished v2, rv2/rv3. The ACE review campaign additionally scored

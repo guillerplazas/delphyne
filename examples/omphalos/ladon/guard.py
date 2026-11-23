@@ -74,7 +74,7 @@ FROZEN_GLOBS: tuple[str, ...] = (
     "AGENTS.md",
     ".codex/*",
     "memory/*",
-    "docs/thesis_proposal.md",
+    "archive/*",
     "papers/*",
     "ladon/*",
 )
