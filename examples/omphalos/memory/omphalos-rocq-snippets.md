@@ -62,7 +62,7 @@ Six scoped socket/legacy-stdio Rocq parity cases agree; bounded stdio remains
 unsupported. Changed Omphalos code type/lint checks pass (Pyright 1.1.409).
 The earlier upstream check's 17 why3py failures remain out of scope.
 
-Keep testX, protected challenge data and mixed history/index closed. Install
+Keep testX and protected challenge data closed (the mixed-index closure ended with the 2026-11-16 memory audit). Install
 `runtime.snippet_scope.install()` before campaign imports. Ladon metadata was
 read directly; no mixed index/history was opened or updated. Changes and
 review artifacts are staged, uncommitted, inside Omphalos. Both agent

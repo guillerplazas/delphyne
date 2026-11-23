@@ -57,11 +57,13 @@ panel slot for non-ACE with the same 8,192 cap. All four panels have 40
 validationX problems × two replicates, no failures/censoring/cap crossings:
 
 - Ordinary non-ACE: 51/80 (63.75%), $1.43575438.
-- Ordinary ACE: 46/80 (57.50%), $1.52177510; −5.99% budget reduction.
+- Ordinary ACE: 46/80 (57.50%), $1.52177510; −5.99% budget reduction
+  (−4.83% at the corrected cache-write tariff, V2 `sources.md`:273).
 - Non-ACE, 8,192 cap: 54/80 (67.50%), $1.83211582; −27.61% versus ordinary.
 - ACE, 8,192 cap: 55/80 (68.75%), $1.91163226; −33.14% versus ordinary.
 
-Matched-cap ACE gains 1.25 points for 4.34% more cost, coverage 90% interval
+Matched-cap ACE gains 1.25 points for 4.34% more cost (3.77% more at the
+corrected tariff, V2 `sources.md`:274), coverage 90% interval
 [−2.50,+5.00], p=1. Both solve 29/40 distinct problems at least once. Within
 ACE, the cap gains 11.25 points for 25.62% more cost (coverage p=.015625),
 an exploratory headroom result rather than playbook attribution. Cache
@@ -80,3 +82,5 @@ check pass. Root make
 pyright stops on 17 existing why3py errors. Skip aggregate tests/repricing
 and the eager X loader. Historical source hashes match. The preexisting
 `.vscode/settings.json` edit is unrelated and must remain untouched.
+
+Headline spend, kept from the index line (2026-11-17): $8.83304 of the $25 ledger.

@@ -45,7 +45,7 @@ also restores opaque transport state and runs the full bounded controller.
 Changed Omphalos code and adaptation type-check cleanly. The separately scoped
 find_invariants check still has 17 pre-existing why3py-related errors.
 
-Keep testX, protected challenge data, mixed history and memory/MEMORY.md closed.
+Keep testX and protected challenge data closed. (The September 13 closure of `memory/MEMORY.md` ended with the 2026-11-16 audit: the index is now status-tagged and readable for reporting and to avoid repeating work.)
 Install `runtime.completion_scope.install()` before this campaign's imports.
 It adds an exact archive/problem allowlist to the development guard. A blocked
 eager legacy partition import returned no data; legacy benchmark loading is
