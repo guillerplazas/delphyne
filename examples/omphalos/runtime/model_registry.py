@@ -52,10 +52,19 @@ the prefix inference) lives on the `fix/openai-pricing` branch. Even
 once it lands, this module stays useful: it is what makes a *missing*
 rate an error rather than a plausible-looking number, and the stdlib
 table is undated.
+
+**The KIT gateway (since 2026-11-20).** A name of the form
+`kit:<gateway-model-id>` (`kit:azure.gpt-5.6-luna`) is served by KIT's
+KI-Toolbox instead of the provider's own endpoint. It is a different
+billing party with its own published rates, so such names resolve only
+through `KIT_GATEWAY_PRICING`, by exact match, and never through the
+tables above. See `KIT_GATEWAY_BASE_URL` for the endpoint and what was
+measured about it.
 """
 
 # pyright: strict
 
+import os
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Literal, cast
@@ -158,7 +167,90 @@ than editing the old one, so archived runs keep reproducing at the rate
 they were actually billed at.
 """
 
+KIT_GATEWAY_PRICING: Mapping[str, Sequence[tuple[date, ModelPricing]]] = {
+    # Rates from KIT's own model table
+    # (https://www.scc.kit.edu/en/services/ki-toolbox.php), read on
+    # 2026-11-20: dollars per million input / output tokens, a cache
+    # hit billed at 10% of input. KIT states the figures follow the
+    # official Azure (EU) prices, which is why luna is 10% above the
+    # OpenAI rate.
+    "azure.gpt-5.6-luna": [
+        (date(2026, 11, 20), _per_million(0.22, 0.022, 1.32)),
+    ],
+    # Hosted at KIT: "no charge", outside the monthly budget.
+    "kit.glm-5.3-flash": [
+        (date(2026, 11, 20), _per_million(0.0, 0.0, 0.0)),
+    ],
+    "kit.deepseek-v4-flash": [
+        (date(2026, 11, 20), _per_million(0.0, 0.0, 0.0)),
+    ],
+}
+"""
+Rate histories for models reached through the KIT gateway, keyed by the
+gateway's own model ID (what `GET /models` lists) and maintained exactly
+like `OMPHALOS_PRICING`: by hand, from the operator's page, newest
+first, never edited in place.
+
+Two limits of these figures:
+
+- KIT adds a 25% surcharge on *cache writes* for gpt-5.6 and later.
+  `ModelPricing` has no cache-write rate, so the recorded `price`
+  under-counts by 25% of the input rate on every token written to the
+  cache. The amount KIT actually charged is shown per user at
+  https://my.litellm.scc.kit.edu.
+- A zero rate makes a dollar budget inert. Runs on a local model are
+  bounded by `num_requests` alone.
+"""
+
 # fmt: on
+
+
+KIT_GATEWAY_PREFIX = "kit:"
+"""Model-name prefix that selects the KIT gateway in `make_model`."""
+
+KIT_GATEWAY_BASE_URL = "https://ki-toolbox.scc.kit.edu/openai"
+"""
+Default endpoint of the KIT gateway; `KIT_LLM_BASE_URL` overrides it.
+
+Measured on 2026-11-20 with a personal KI-Toolbox key. KIT documents
+`/api/v1`, which serves Chat Completions only (`/api/v1/responses`
+answers 405). This path serves both APIs. Through it
+`azure.gpt-5.6-luna` accepted strict function tools together with
+reasoning on either API, returned `cached_tokens`, and completed a
+two-turn Responses exchange with `store=True`.
+"""
+
+KIT_GATEWAY_KEY_VARIABLE = "KIT_LLM_API_KEY"
+"""Environment variable holding the personal KI-Toolbox API key."""
+
+
+def kit_gateway_model_id(model_name: str) -> str | None:
+    """
+    The gateway's model ID for a `kit:` name, or `None` for any other.
+    """
+    if not model_name.startswith(KIT_GATEWAY_PREFIX):
+        return None
+    return model_name.removeprefix(KIT_GATEWAY_PREFIX)
+
+
+def _kit_gateway_pricing(gateway_id: str, on: date) -> ModelPricing:
+    history = KIT_GATEWAY_PRICING.get(gateway_id)
+    if history is None:
+        known = ", ".join(sorted(KIT_GATEWAY_PRICING))
+        raise ValueError(
+            f"No KIT gateway rate registered for {gateway_id!r}. Known "
+            f"gateway models: {known}. Add the rate KIT publishes to "
+            "KIT_GATEWAY_PRICING before running it."
+        )
+    for effective_from, pricing in history:
+        if effective_from <= on:
+            return pricing
+    earliest = min(d for d, _ in history)
+    raise ValueError(
+        f"No KIT gateway rate registered for {gateway_id!r} on "
+        f"{on.isoformat()}: the earliest known entry starts "
+        f"{earliest.isoformat()}."
+    )
 
 
 _GUARDED_FAMILIES = ("gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6")
@@ -222,7 +314,15 @@ def pricing_for(model_name: str, on: date | None = None) -> ModelPricing:
     to a single rate regardless of `on`. That is a known limitation
     rather than an assertion those prices never moved; guarded families
     are the ones this project makes cost claims about.
+
+    A `kit:` name resolves through `KIT_GATEWAY_PRICING` only: the
+    gateway is billed by KIT at KIT's rates, not the provider's.
     """
+    gateway_id = kit_gateway_model_id(model_name)
+    if gateway_id is not None:
+        return _kit_gateway_pricing(
+            gateway_id, on if on is not None else current_pricing_date()
+        )
     if model_name in OMPHALOS_PRICING or model_name.startswith(
         _GUARDED_FAMILIES
     ):
@@ -342,7 +442,19 @@ def make_model(
     API is worth its complexity only if reasoning buys enough
     convergence to pay for the extra output tokens. That is an
     experiment, not an assumption -- see `experiments/responses_*`.
+
+    A `kit:<gateway-model-id>` name is served by the KIT gateway
+    (`_make_kit_gateway_model`) with the same arguments.
     """
+    gateway_id = kit_gateway_model_id(model_name)
+    if gateway_id is not None:
+        return _make_kit_gateway_model(
+            gateway_id,
+            api=api,
+            reasoning_effort=reasoning_effort,
+            use_reasoning_cache=use_reasoning_cache,
+            convert_user_feedback_to_tool=convert_user_feedback_to_tool,
+        )
     guarded = model_name in OMPHALOS_PRICING or model_name.startswith(
         _GUARDED_FAMILIES
     )
@@ -390,5 +502,61 @@ def make_model(
             convert_user_feedback_to_tool=(
                 convert_user_feedback_to_tool if api == "responses" else None
             ),
+        )
+    )
+
+
+def _make_kit_gateway_model(
+    gateway_id: str,
+    *,
+    api: ApiType,
+    reasoning_effort: OmphalosReasoningEffort | None,
+    use_reasoning_cache: bool,
+    convert_user_feedback_to_tool: bool,
+) -> LLM:
+    """
+    Build a model served by the KIT gateway, billed at KIT's rate.
+
+    The gateway ID must have an exact `KIT_GATEWAY_PRICING` entry and
+    the key must be in `KIT_LLM_API_KEY`; either one missing raises
+    before any request is sent.
+
+    Unlike the direct OpenAI path, no reasoning effort is forced for
+    tool-bearing Chat Completions requests: the gateway accepts gpt-5.6
+    function tools together with reasoning on that API (measured, see
+    `KIT_GATEWAY_BASE_URL`), so the caller's effort is sent as given
+    and an omitted one stays omitted.
+    """
+    pricing = _kit_gateway_pricing(gateway_id, current_pricing_date())
+    api_key = os.environ.get(KIT_GATEWAY_KEY_VARIABLE)
+    if not api_key:
+        raise ValueError(
+            f"{KIT_GATEWAY_KEY_VARIABLE} is not set. Create a key in the "
+            "KI-Toolbox (Einstellungen > Konto > API-Schlüssel) and export "
+            "it in the shell that launches the run; see docs/usage.md."
+        )
+    base_url = os.environ.get("KIT_LLM_BASE_URL") or KIT_GATEWAY_BASE_URL
+    options: RequestOptions = {"model": gateway_id}
+    if reasoning_effort is not None:
+        options["reasoning_effort"] = cast(ReasoningEffort, reasoning_effort)
+    from runtime.campaign_budget import for_campaign
+
+    if api == "responses":
+        return for_campaign(
+            dp.OpenAIResponsesModel(
+                options=options,
+                api_key=api_key,
+                base_url=base_url,
+                pricing=pricing,
+                use_reasoning_cache=use_reasoning_cache,
+                convert_user_feedback_to_tool=convert_user_feedback_to_tool,
+            )
+        )
+    return for_campaign(
+        dp.OpenAICompatibleModel(
+            options=options,
+            api_key=api_key,
+            base_url=base_url,
+            pricing=pricing,
         )
     )

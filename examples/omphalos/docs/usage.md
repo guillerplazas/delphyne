@@ -25,6 +25,41 @@ model calls go through the Codex app-server login (a Claude provider is future
 work). The legacy Claude-only nights are retired; see
 [its instructions](../ladon/AGENTS.md).
 
+### KIT gateway (since 2026-11-20)
+
+A model name of the form `kit:<gateway-model-id>` is served by KIT's
+KI-Toolbox instead of the provider's own endpoint, for example
+`kit:azure.gpt-5.6-luna` or `kit:kit.glm-5.3-flash`. Everything else about
+a run is unchanged; both harnesses use it the same way.
+
+- **Key:** create it in the KI-Toolbox web interface (Einstellungen > Konto >
+  API-Schlüssel) and export it as `KIT_LLM_API_KEY` in the launching shell.
+  A key made in the MyLiteLLM portal is a different key for a different
+  endpoint and is not what this uses.
+- **Endpoint:** `https://ki-toolbox.scc.kit.edu/openai`, overridable with
+  `KIT_LLM_BASE_URL`. KIT documents `/api/v1`, which offers Chat Completions
+  only; the Responses API that the baseline uses is served under `/openai`.
+- **Models and rates:** only gateway IDs listed in `KIT_GATEWAY_PRICING`
+  (`runtime/model_registry.py`) can be run. Add a model there first, with the
+  rate from KIT's [model table](https://www.scc.kit.edu/en/services/ki-toolbox.php).
+- **Limits:** cloud models draw on a personal budget of $5 per month, shown at
+  <https://my.litellm.scc.kit.edu>. Models hosted at KIT (`kit.*`) are free
+  but limited to 60 requests per minute and 2,000 per day. KIT asks to be
+  told at `ki-toolbox@scc.kit.edu` before automated projects with thousands
+  of calls.
+- **Checks:** `commands/prove_one_kit_luna.exec.yaml` and
+  `commands/prove_one_kit_local.exec.yaml` (one problem each), and
+  `python -m experiments.smoke.kit_gateway_smoke run` (five trainX problems
+  on three models). All three run `prove_theorem_agentic`, the solver with
+  automatic completion (A0's program), not the baseline B0. They make live
+  calls on a cache miss, and
+  `make regen-command-caches` deletes the two command caches without
+  rebuilding them.
+- **State on 2026-11-20:** `kit:azure.gpt-5.6-luna` passed the five-problem
+  check. The two local models did not: `kit.glm-5.3-flash` times out, and
+  `kit.deepseek-v4-flash` returns more parallel tool calls than Delphyne's
+  Responses translation handles (`PROGRESS.md`, 2026-11-20).
+
 ## Strategies, policies and demonstrations
 
 `prove_standard` uses full-script proposals with plain verification.
