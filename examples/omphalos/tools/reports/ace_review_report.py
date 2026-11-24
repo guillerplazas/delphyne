@@ -25,7 +25,7 @@ import yaml
 import experiments.common.minif2f_x as x  # noqa: E402
 from ace.ace_playbook import Playbook  # noqa: E402
 from tools.data.ace_review_benchmark import load as load_challenge  # noqa: E402
-from experiments.ace.ace_review_experiment import CAMPAIGN  # noqa: E402
+from obsolete.experiments.ace.ace_review_experiment import CAMPAIGN  # noqa: E402
 from runtime.campaign_budget import Ledger  # noqa: E402
 from tools.analysis.cell_records import cells_of_run  # noqa: E402
 from tools.analysis.paired_evaluation import Cell, Observation, compare  # noqa: E402
@@ -47,7 +47,7 @@ def freeze(file: str, data: dict[str, Any]) -> None:
 def panel(
     phase: str,
 ) -> tuple[dict[str, dict[Cell, Observation]], dict[str, Any]]:
-    run = ROOT / f"experiments/output/ace_review_{phase}"
+    run = ROOT / f"obsolete/experiments/output/ace_review_{phase}"
     ledger = Ledger(CAMPAIGN / "ledger.sqlite3")
     with ledger.connect() as db:
         receipts = db.execute(
@@ -183,7 +183,7 @@ def selection() -> dict[str, Any]:
         if winner == "x3"
         else "ace_review_repair_s0.yaml"
     )
-    sha = Playbook.load(ROOT / "experiments/playbooks" / playbook).sha256()
+    sha = Playbook.load(ROOT / "obsolete/experiments/playbooks" / playbook).sha256()
     stability = compare(
         arms[f"repair0-r{requests}"],
         arms[f"repair1-r{requests}"],
@@ -212,7 +212,7 @@ def final_report() -> dict[str, Any]:
     challenge = load_challenge()
     if challenge["sha256"] != selection_data["challenge_sha256"]:
         raise ValueError("challenge changed after selection")
-    playbook = ROOT / "experiments/playbooks" / selection_data["playbook"]
+    playbook = ROOT / "obsolete/experiments/playbooks" / selection_data["playbook"]
     if Playbook.load(playbook).sha256() != selection_data["playbook_sha256"]:
         raise ValueError("selected playbook changed")
     requests = int(selection_data["requests"])
@@ -314,16 +314,16 @@ def training_diagnostics() -> dict[str, Any]:
     results: dict[str, Any] = {}
     for seed in (0, 1):
         variant = f"review-repair-s{seed}"
-        folder = ROOT / f"experiments/output/ace_adaptation_{variant}"
+        folder = ROOT / f"obsolete/experiments/output/ace_adaptation_{variant}"
         repairs: list[dict[str, Any]] = (
             yaml.safe_load((folder / "repairs.yaml").read_text()) or []
         )
         with (
-            ROOT / f"experiments/playbooks/ace_adaptation_{variant}/steps.csv"
+            ROOT / f"obsolete/experiments/playbooks/ace_adaptation_{variant}/steps.csv"
         ).open() as file:
             rows = list(csv.DictReader(file))
         pb = Playbook.load(
-            ROOT / f"experiments/playbooks/ace_review_repair_s{seed}.yaml"
+            ROOT / f"obsolete/experiments/playbooks/ace_review_repair_s{seed}.yaml"
         )
         results[str(seed)] = dict(
             original_episodes=len(rows),

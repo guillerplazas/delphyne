@@ -177,7 +177,7 @@ more here than picking the right value for it.
 `AgenticConfig.max_dollar_budget` still defaults to the historical
 non-binding 2.0 on purpose: `Experiment` keys its stored per-config
 state on the config's field values, so changing the default would
-orphan every frozen run under `experiments/output`. New sweeps pass
+orphan every frozen run under `obsolete/experiments/output`. New sweeps pass
 this constant explicitly.
 """
 
@@ -310,7 +310,7 @@ class ResponsesAgenticConfig(AgenticConfig):
     because `Experiment` keys its stored per-config state on the
     config's field values (`_config_unique_repr`): adding a field, even
     with a default, changes every existing key and orphans all ten
-    frozen runs under `experiments/output`.
+    frozen runs under `obsolete/experiments/output`.
 
     What it buys is the one thing Chat Completions cannot do for this
     baseline — **tools and reasoning at the same time**. Every archived
@@ -361,7 +361,7 @@ class ResponsesStandardConfig(StandardConfig):
     that *why* can be measured. Resending reasoning items is what
     inflates input; the feedback conversion only matters once the cache
     is on. Together with `api` they give the four arms of the API
-    comparison — see `experiments/ablations/baseline_api_experiment.py`.
+    comparison — see `obsolete/experiments/ablations/baseline_api_experiment.py`.
     """
 
     api: str = "responses"

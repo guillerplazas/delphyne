@@ -2,7 +2,7 @@
 Pair the ACE-playbook validation arm against the frozen baseline.
 
 Reports the metrics pre-registered in
-`experiments/ace/ace_validation_experiment.py`, in reading order:
+`obsolete/experiments/ace/ace_validation_experiment.py`, in reading order:
 
 1. **Paired solves** — the primary metric. Exact sign test on the
    discordant problem-seed cells (two-sided quoted, one-sided also
@@ -22,9 +22,9 @@ Costs are recomputed from token counts at `model_registry` rates,
 never read from the archived `price` column.
 
 Arms:
-- baseline: `experiments/output/luna_validation_agentic`,
+- baseline: `obsolete/experiments/output/luna_validation_agentic`,
   `core-medium` seeds {0, 1} (frozen, not re-run);
-- ACE: `experiments/output/ace_validation_agentic`, the
+- ACE: `obsolete/experiments/output/ace_validation_agentic`, the
   `ace-<sha8>-core-medium` configs, same seeds.
 
 Usage:
@@ -47,8 +47,8 @@ from tools.analysis.decision_audit import (
 )
 from runtime.model_registry import pricing_for  # noqa: E402
 
-BASELINE_RUN = Path("experiments/output/luna_validation_agentic")
-ACE_RUN = Path("experiments/output/ace_validation_agentic")
+BASELINE_RUN = Path("obsolete/experiments/output/luna_validation_agentic")
+ACE_RUN = Path("obsolete/experiments/output/ace_validation_agentic")
 
 BASELINE_ARM = "core-medium"
 ACE_ARM_RE = re.compile(r"^ace-[0-9a-f]{8}(?:-k\d+)?-core-medium$")

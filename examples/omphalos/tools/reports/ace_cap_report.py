@@ -25,7 +25,7 @@ test says which of them clears the noise floor.
 
 Usage:
     python -m tools.reports.ace_cap_report
-    python -m tools.reports.ace_cap_report --json experiments/output/ace_caps.json
+    python -m tools.reports.ace_cap_report --json obsolete/experiments/output/ace_caps.json
 """
 
 from runtime.paths import OMPHALOS_ROOT
@@ -45,8 +45,8 @@ from tools.analysis.decision_audit import (
     sign_test,
 )
 
-BASELINE_RUN = "experiments/output/luna_validation_agentic"
-ACE_RUN = "experiments/output/ace_validation_agentic"
+BASELINE_RUN = "obsolete/experiments/output/luna_validation_agentic"
+ACE_RUN = "obsolete/experiments/output/ace_validation_agentic"
 MODEL = "gpt-5.6-luna"
 
 BASELINE_SELECT = {"reasoning_effort": "medium", "toolset": "core"}

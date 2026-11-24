@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from experiments import ace_sanitized_headroom as h
-from experiments.ace_sanitized.control import Controls
+from obsolete.experiments import ace_sanitized_headroom as h
+from obsolete.experiments.ace_sanitized.control import Controls
 
 
 def test_registration_refuses_an_opened_validation_archive(

@@ -11,7 +11,7 @@ from typing import Any, cast
 import json
 import yaml
 
-from experiments.ace import ace_mechanisms_experiment as campaign
+from obsolete.experiments.ace import ace_mechanisms_experiment as campaign
 import ace.ace_applicability as aa
 from tools.analysis.failure_analysis import refine_class
 from tools.analysis.paired_evaluation import (

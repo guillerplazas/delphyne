@@ -14,7 +14,7 @@ from ace.learning_contracts import (
 )
 from ace.role_revision import BookPlan, EditIntent, WriterProduct
 from ace.rocq_snippets import check_snippet
-from experiments import ace_learning_experiment as c
+from obsolete.experiments import ace_learning_experiment as c
 from prove_ace_learning import JudgeLearningEdit, ProposeLearningEdits
 from tools.data.ace_learning_data import (
     capture,

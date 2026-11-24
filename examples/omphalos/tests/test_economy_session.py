@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from experiments import ace_economy_session_experiment as session
-from experiments import ace_economy_validation as reference
+from obsolete.experiments import ace_economy_session_experiment as session
+from obsolete.experiments import ace_economy_validation as reference
 from runtime.campaign_budget import Ledger
 
 

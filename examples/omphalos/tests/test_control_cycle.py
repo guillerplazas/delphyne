@@ -1,6 +1,6 @@
 """Registration guards for the 120-cell bounded ACE control cycle."""
 
-from experiments.ace.ace_control_cycle_experiment import ALLOCATIONS, configs
+from obsolete.experiments.ace.ace_control_cycle_experiment import ALLOCATIONS, configs
 
 
 def main() -> None:

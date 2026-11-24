@@ -22,7 +22,7 @@ from delphyne.utils.typing import pydantic_load
 
 from ace.role_revision import WriterProduct
 from ace.rocq_snippets import SnippetReceipt
-from experiments import ace_learning_experiment as c
+from obsolete.experiments import ace_learning_experiment as c
 from experiments.common.ace_learning_io import accounting
 from runtime.model_registry import pricing_for
 from tools.analysis.paired_evaluation import (

@@ -4,7 +4,8 @@ Stop every running omphalos launch (free the RAM), and say how to resume.
 `make stop` (this script's `stop` command) finds the live launchers
 through the lock files the launch layer keeps — the machine-wide Rocq
 stream slots under `~/.cache/omphalos/slots/` and every
-`experiments/output/*/.launch.lock` — sends each launcher SIGINT (the
+`.launch.lock` of a live run folder (`experiments/output/*` and
+`experiments/campaigns/*/runs/*`) — sends each launcher SIGINT (the
 launch layer forwards it to the attempt's process group and the stdlib
 saves the experiment state), waits up to `--grace` seconds, escalates
 to a group kill for whatever survives, and finally lists any
@@ -85,12 +86,12 @@ def held_locks(max_streams: int | None = None) -> list[Holder]:
     paths: list[tuple[Literal["slot", "launch"], Path]] = [
         ("slot", ol.slot_dir() / f"slot-{i}.lock") for i in range(n)
     ]
-    output = _OMPHALOS_DIR / "experiments" / "output"
-    if output.exists():
-        for d in sorted(output.iterdir()):
-            lock = d / ol.LAUNCH_LOCK_NAME
-            if lock.exists():
-                paths.append(("launch", lock))
+    live = _OMPHALOS_DIR / "experiments"
+    runs = [*live.glob("output/*"), *live.glob("campaigns/*/runs/*")]
+    for d in sorted(runs):
+        lock = d / ol.LAUNCH_LOCK_NAME
+        if lock.exists():
+            paths.append(("launch", lock))
     for kind, path in paths:
         if not path.exists():
             continue

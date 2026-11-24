@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from delphyne.stdlib.commands.run_strategy import run_strategy
 from delphyne.stdlib.tasks import run_command
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 from runtime.campaign_budget import CampaignResponsesModel
 from runtime import pytanque_utils as pt
 from tools.analysis.cell_records import (

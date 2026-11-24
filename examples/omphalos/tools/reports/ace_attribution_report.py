@@ -4,7 +4,7 @@ Offline only. Both harnesses invoke the campaign CLI or this module.
 All input directories come from its explicit registered manifests.
 """
 
-from experiments.ace import ace_attribution_experiment as c
+from obsolete.experiments.ace import ace_attribution_experiment as c
 from collections import Counter, defaultdict
 from dataclasses import asdict, replace
 from contextlib import redirect_stdout

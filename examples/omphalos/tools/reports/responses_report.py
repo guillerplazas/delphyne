@@ -9,7 +9,7 @@ gets wrong.
 uncapped Chat Completions sweep would credit the API with a saving that
 the budget change already delivered. The control here is therefore the
 capped replay of that same sweep
-(`experiments/output/budget_ablation/replay_cap030.csv`), which is the
+(`obsolete/experiments/output/budget_ablation/replay_cap030.csv`), which is the
 identical configuration differing only in API.
 
 **Totals are not evidence.** The 2026-08-12 decision audit found that a
@@ -57,12 +57,12 @@ from tools.analysis.decision_audit import (
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-CONTROL_CSV = "experiments/output/budget_ablation/replay_cap030.csv"
+CONTROL_CSV = "obsolete/experiments/output/budget_ablation/replay_cap030.csv"
 
-AGENTIC_RUN = "experiments/output/responses_train_agentic"
-STANDARD_RUN = "experiments/output/responses_train_standard"
-VALIDATION_RUN = "experiments/output/responses_validation_agentic"
-TEST_RUN = "experiments/output/responses_test_agentic"
+AGENTIC_RUN = "obsolete/experiments/output/responses_train_agentic"
+STANDARD_RUN = "obsolete/experiments/output/responses_train_standard"
+VALIDATION_RUN = "obsolete/experiments/output/responses_validation_agentic"
+TEST_RUN = "obsolete/experiments/output/responses_test_agentic"
 
 WIN_MARGIN = 0.15
 """
@@ -212,7 +212,7 @@ def load_control(run_filter: str) -> ControlOutcome | None:
                 )
     if not solved:
         label = "chat (archived)"
-        archived = _OMPHALOS_DIR / "experiments" / "output" / run_filter
+        archived = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run_filter
         summary = archived / "results_summary.csv"
         if not summary.exists():
             return None

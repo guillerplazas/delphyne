@@ -8,8 +8,8 @@ import shutil
 
 from typing import Any
 
-from experiments.ace_sanitized.scope import partition
-from experiments.ace_independent_audit.families import mapping
+from obsolete.experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_independent_audit.families import mapping
 from runtime.model_registry import pricing_for
 from runtime.paths import OMPHALOS_ROOT
 

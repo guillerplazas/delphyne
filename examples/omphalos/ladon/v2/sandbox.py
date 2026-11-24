@@ -46,8 +46,8 @@ def source_paths(root: Path = OMPHALOS_ROOT) -> list[str]:
     paths.update(
         (
             "tools/analysis/paired_evaluation.py",
-            "experiments/ace_sanitized/scope.py",
-            "experiments/ace_independent_audit/families.py",
+            "obsolete/experiments/ace_sanitized/scope.py",
+            "obsolete/experiments/ace_independent_audit/families.py",
         )
     )
     paths.update(

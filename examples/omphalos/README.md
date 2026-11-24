@@ -39,7 +39,7 @@ The bounded money+focused configuration is also retained as a budgeting
 reference: 25/40 qualified solves at $0.6780 versus X3's 28/40 at $1.5238.
 Guille accepted this cost/coverage trade-off; the original no-fewer-solves
 experimental gate still failed. See the [ACE findings](docs/ace_review.md)
-and [recorded acceptance](experiments/campaigns/ace_bounded_20260908/acceptance.json).
+and [recorded acceptance](obsolete/experiments/campaigns/ace_bounded_20260908/acceptance.json).
 
 ## Layout
 
@@ -49,7 +49,8 @@ and [recorded acceptance](experiments/campaigns/ace_bounded_20260908/acceptance.
 | `runtime/` | Rocq bridge, model/pricing registry, skills, budgets and shared paths |
 | `prompts/` | Baseline, ACE and grounded templates grouped by query role |
 | `demos/`, `commands/` | Executable demonstrations and cached command examples |
-| `experiments/` | Baselines, ablations, ACE, Ladon, smoke entrypoints and shared configuration |
+| `experiments/` | The fresh runs (`fresh/`), shared launcher and configuration (`common/`), smoke entrypoints, Ladon's scripts |
+| `obsolete/` | The experiments of July to October 2026 with their outputs, campaigns and reports: frozen, kept as evidence ([README](obsolete/README.md)) |
 | `tools/` | Offline analysis, reports, data preparation and maintenance utilities |
 | `tests/` | Deterministic unit and Rocq tests with their fixtures |
 | `docs/`, `report/` | Usage/research documents and presentation reports |
@@ -57,8 +58,10 @@ and [recorded acceptance](experiments/campaigns/ace_bounded_20260908/acceptance.
 | `ladon/` | Overnight orchestration, its instructions and historical night records |
 | `memory/`, `papers/` | Local shared agent memory and reference papers |
 
-`experiments/output/`, `experiments/previous/` and frozen playbook/campaign
-artifacts are paid research evidence. Their paths and contents are preserved.
+Everything under `obsolete/` is paid research evidence: its contents are
+preserved, and a path in an older record (`experiments/output/...`,
+`report/ace_...`) is read relative to it. The outputs of Ladon and of the
+fresh runs stay under `experiments/` and `report/`.
 Scripts run as packages from this directory, for example
 `python -m tools.analysis.decision_audit`; Make targets remain stable.
 
@@ -87,7 +90,8 @@ gitignored.
 | [memory/](memory/MEMORY.md) (local) | What is the audited result, so it is not redone? | One file per campaign or fact, with a status tag; a grouped index | Current rules (those are in `AGENTS.md`) |
 | [docs/*_authorizations_history.md](docs/omphalos_authorizations_history.md) | Exactly what was permitted, and when? | Closed authorizations (budgets, scope), verbatim | Outcomes (link the report) |
 | [docs/thesis_decisions.md](docs/thesis_decisions.md) (local) | What does the thesis argue, on which evidence? | Thesis-level decisions and their evidence boundary | The campaign diary |
-| `report/`, `docs/*_report.md`, campaign READMEs | Where is the full evidence? | Complete results, denominators, costs | — |
+| `report/`, `obsolete/report/`, `docs/*_report.md`, campaign READMEs | Where is the full evidence? | Complete results, denominators, costs | — |
+| [obsolete/](obsolete/README.md) | What was run before November 2026? | Scripts, outputs, campaigns and reports of the old experiments | Controls for fresh runs |
 | [docs/experiment_plan.md](docs/experiment_plan.md) | What is proposed to run next? | Experiments, panels, models, cost, how each result is read; program fixes that come first | Results, authorizations |
 | `AGENTS.md` (each scope) | What must an agent do now? | Rules in force, present tense | History (moved to the authorization histories) |
 | [archive/](archive/) | What did a file say before curation? | Uncurated originals, such as `archive/progress-08-09.md` | — |

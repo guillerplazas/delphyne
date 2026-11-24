@@ -18,7 +18,7 @@ import time
 
 
 import experiments.common.omphalos_launch as ol  # noqa: E402
-from experiments.ace.ace_review_experiment import (  # noqa: E402
+from obsolete.experiments.ace.ace_review_experiment import (  # noqa: E402
     CAMPAIGN,
     activate_budget,
     campaign_profile,
@@ -122,7 +122,7 @@ def main() -> None:
                 wait_session(f"ace-review-repair{seed}")
                 artifact = (
                     ROOT
-                    / f"experiments/playbooks/ace_review_repair_s{seed}.yaml"
+                    / f"obsolete/experiments/playbooks/ace_review_repair_s{seed}.yaml"
                 )
                 if not artifact.exists():
                     raise RuntimeError(

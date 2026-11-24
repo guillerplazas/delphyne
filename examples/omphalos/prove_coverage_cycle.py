@@ -1,6 +1,6 @@
 """Four isolated, opt-in coverage treatments; no partition imports.
 
-Both harnesses use experiments.coverage_cycle_experiment. The incumbent
+Both harnesses use obsolete.experiments.coverage_cycle_experiment. The incumbent
 playbook and deployment budgets are shared; no ACE learning is added.
 """
 

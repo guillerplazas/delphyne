@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from experiments.economy_refinement import report as r
+from obsolete.experiments.economy_refinement import report as r
 
 
 def test_cost_saving_is_reported_even_when_coverage_decreases() -> None:

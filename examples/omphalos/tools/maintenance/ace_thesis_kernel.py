@@ -12,8 +12,8 @@ import re
 from pathlib import Path
 from unittest.mock import patch
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_thesis import verify_results as verification
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis import verify_results as verification
 from runtime.pytanque_utils import DEFAULT_EXTRA_IMPORTS
 
 

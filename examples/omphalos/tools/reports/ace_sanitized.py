@@ -26,10 +26,10 @@ from delphyne.stdlib.commands.run_strategy import run_strategy
 from delphyne.stdlib.policies import prompting_policy
 from delphyne.stdlib.tasks import run_command
 
-from experiments.ace_sanitized import campaign as c
-from experiments.ace_sanitized import control
-from experiments.ace_sanitized.scope import partition
-from experiments.ace_sanitized.workflow import frontier, verify_freeze
+from obsolete.experiments.ace_sanitized import campaign as c
+from obsolete.experiments.ace_sanitized import control
+from obsolete.experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_sanitized.workflow import frontier, verify_freeze
 import prove_economy
 from prove_grounded import ProposeProofScriptGrounded
 from runtime.campaign_budget import CampaignResponsesModel, Ledger

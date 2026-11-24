@@ -21,10 +21,10 @@ from typing import Any, cast
 
 import yaml
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_sanitized.scope import partition
-from experiments.ace_thesis.artifact import fingerprint
-from experiments.ace_thesis.evidence import failure_category
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_thesis.artifact import fingerprint
+from obsolete.experiments.ace_thesis.evidence import failure_category
 from runtime.model_registry import price_tokens
 
 AUDIT = c.CAMPAIGN / "audit"
@@ -46,7 +46,7 @@ def inventory() -> tuple[list[tuple[Path, str]], list[dict[str, Any]]]:
     }
     rows: list[tuple[Path, str]] = []
     excluded: list[dict[str, Any]] = []
-    for root in sorted((c.ROOT / "experiments/output").iterdir()):
+    for root in sorted((c.ROOT / "obsolete/experiments/output").iterdir()):
         if not root.is_dir() or root.name == c.NAME:
             continue
         relevant = root.name.startswith(
@@ -245,7 +245,7 @@ def audit_cell(folder: Path, theorem: str) -> dict[str, Any]:
     seed_match = re.search(r"seed(\d+)$", folder.name)
     row = dict(
         path=str(folder.relative_to(c.ROOT)),
-        campaign=folder.relative_to(c.ROOT / "experiments/output").parts[0],
+        campaign=folder.relative_to(c.ROOT / "obsolete/experiments/output").parts[0],
         theorem=theorem,
         partition="role-only"
         if theorem == "role-only"
@@ -295,7 +295,7 @@ def receipt_audit(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     receipts: list[dict[str, Any]] = []
     campaigns = {r["campaign"] for r in rows}
     for campaign in sorted(campaigns):
-        ledger = c.ROOT / "experiments/campaigns" / campaign / "ledger.sqlite3"
+        ledger = c.ROOT / "obsolete/experiments/campaigns" / campaign / "ledger.sqlite3"
         if not ledger.exists():
             continue
         cells = {
@@ -353,7 +353,7 @@ def expected_panels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         by_folder.setdefault(cell.parent.parent, {})[cell.name] = row
     result: list[dict[str, Any]] = []
     for folder, cells in sorted(by_folder.items()):
-        root = folder.relative_to(c.ROOT / "experiments/output").parts[0]
+        root = folder.relative_to(c.ROOT / "obsolete/experiments/output").parts[0]
         safe = root in DEVELOPMENT_ONLY or root.startswith(
             (
                 "ace_x_validation",

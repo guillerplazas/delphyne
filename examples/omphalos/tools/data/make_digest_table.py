@@ -10,7 +10,7 @@ replacements the prover's next accepted proposal used instead
 (`ace_repairs.name_replacements`), plus at most two lines for the
 fine failure classes the digest never showed a curator (`ring-failure`,
 `unify-failure`) with their most frequent accepted replacement heads.
-Frozen as `experiments/playbooks/<out>` with a provenance sidecar
+Frozen as `obsolete/experiments/playbooks/<out>` with a provenance sidecar
 (`source: deterministic`), never overwritten with a different hash.
 
 Evaluated like any frozen playbook (`--playbook=ace_digest_table.yaml
@@ -44,7 +44,7 @@ from tools.analysis.failure_analysis import (  # noqa: E402
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-PLAYBOOKS_DIR = _OMPHALOS_DIR / "experiments" / "playbooks"
+PLAYBOOKS_DIR = _OMPHALOS_DIR / "obsolete" / "experiments" / "playbooks"
 POOL: tuple[tuple[str, str | None], ...] = (
     ("x_train_agentic", None),
     ("ace_adaptation_x5-offline", "_generator_"),
@@ -79,7 +79,7 @@ def class_replacements(repairs: list[Repair]) -> dict[str, Counter[str]]:
 
 def build(min_count: int) -> tuple[Playbook, dict[str, Any]]:
     runs = [
-        (_OMPHALOS_DIR / "experiments" / "output" / name, only)
+        (_OMPHALOS_DIR / "obsolete" / "experiments" / "output" / name, only)
         for name, only in POOL
     ]
     repairs: list[Repair] = []

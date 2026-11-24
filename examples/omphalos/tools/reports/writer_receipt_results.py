@@ -22,8 +22,8 @@ import yaml
 from ace.ace_playbook import Playbook, merge
 from ace.rocq_snippets import SnippetReceipt, check_snippet
 from delphyne.utils.typing import pydantic_load
-from experiments import writer_receipt_experiment as c
-from experiments.resource_completion_experiment import token_summary
+from obsolete.experiments import writer_receipt_experiment as c
+from obsolete.experiments.resource_completion_experiment import token_summary
 from tools.reports.snippet_results import cache_tokens
 
 

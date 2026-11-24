@@ -24,7 +24,7 @@ ROOT = OMPHALOS_ROOT
 
 def build() -> None:
     source = (
-        ROOT / "experiments/campaigns/ace_bounded_20260908/evidence_v2.json"
+        ROOT / "obsolete/experiments/campaigns/ace_bounded_20260908/evidence_v2.json"
     )
     raw = json.loads(source.read_text())
     state = pydantic_load(ag.AdaptationState, raw["state"])

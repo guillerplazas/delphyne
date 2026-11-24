@@ -169,7 +169,7 @@ make ladon-status
 
 # Examples of paid launches: only use with a registered panel and budget
 make WORKERS=16 sweep-train
-python -m experiments.baselines.x_train_experiment run --max_workers=16 --wait
+python -m obsolete.experiments.baselines.x_train_experiment run --max_workers=16 --wait
 ```
 
 All experiment entrypoints use `OmphalosExperiment` in the common package:
@@ -203,7 +203,7 @@ Launcher and runtime details (moved from `AGENTS.md`, 2026-11-17):
   socket transport is the default; `OMPHALOS_PET_MODE=stdio` is the archived
   one. A bridge change must also keep `make test-rocq` green.
 - Goal caps (`pytanque_utils.GoalCaps`, `XAgenticConfig.goal_caps`) are the
-  pre-registered treatment `experiments/ablations/x_goalcap_experiment.py`;
+  pre-registered treatment `obsolete/experiments/ablations/x_goalcap_experiment.py`;
   `tools/analysis/goal_cap_audit.py` sizes the constants offline.
 - Machine: `ssh i34-gpu01` (64 cores / 219 GB, shared, no sudo, no user
   systemd), conda env `guille`. ACE X targets inherit `OMPHALOS_MAX_STREAMS`
@@ -306,10 +306,10 @@ harness edits these records during an active Ladon night.
 
 ### Fixed-book coverage variants (2026-09-11)
 
-The opt-in coverage campaign uses `python -m experiments.coverage_experiment`
+The opt-in coverage campaign uses `python -m obsolete.experiments.coverage_experiment`
 from this directory after sourcing `~/.config/omphalos/env.sh`. Both Claude
 Code and Codex use the same commands; no harness driver or MCP dependency.
-See `experiments/campaigns/coverage_20260911/README.md` and its immutable
+See `obsolete/experiments/campaigns/coverage_20260911/README.md` and its immutable
 registration before resuming. A benchmark run is 40 problems at seed 0,
 with $0.10 per problem; this campaign does not run a second seed.
 
@@ -330,13 +330,13 @@ belong to the experiment ledger. Do not repurchase completed runs or alter
 frozen inputs to reinterpret their results.
 
 Campaign findings and the final comparison are recorded in
-[`RESULTS.md`](../experiments/campaigns/coverage_20260911/RESULTS.md).
+[`RESULTS.md`](../obsolete/experiments/campaigns/coverage_20260911/RESULTS.md).
 
 ### Development-only coverage cycle (2026-09-11)
 
 Guille forbids further testX access (the standing rule is in `AGENTS.md`,
 *In force*). Use
-`python -m experiments.coverage_cycle_experiment` and
+`python -m obsolete.experiments.coverage_cycle_experiment` and
 `make test-coverage-cycle`; these install the development-only guard before
 imports. The shared minif2f_x module eagerly reads testX and is forbidden
 in this workflow. Do not run aggregate partition checks or aggregate
@@ -345,7 +345,7 @@ Both harnesses use the same runner and standard supervised launcher.
 
 Four independent arms D2/E2/S/H implement hints 126/127/122/109, with 40
 seed-0 training cells and 40 validation cells each. No test stage exists.
-See `experiments/campaigns/coverage_cycle_20260911/README.md` for the frozen
+See `obsolete/experiments/campaigns/coverage_cycle_20260911/README.md` for the frozen
 limits, manifests and interpretation. Existing policies remain the defaults.
 
 The initial planning `make ladon-status` check was found to import the eager

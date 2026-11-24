@@ -7,7 +7,7 @@ pricing table (`delphyne.stdlib.standard_models.PRICING`) resolves an
 unknown model name through a *longest-prefix* fallback: any
 `gpt-5.4-*` or `gpt-5.6-*` name matches the `gpt-5` entry and is
 silently billed at 1.25 / 0.125 / 10.00 per M tokens. That is how the
-archived gpt-5.4 sweeps under `experiments/previous/` came to be
+archived gpt-5.4 sweeps under `obsolete/experiments/previous/` came to be
 under-billed by ~1.75x (see `tools/analysis/reprice.py`, which corrects them
 offline, and the 2026-08-10 entry in `PROGRESS.md`).
 
@@ -153,7 +153,7 @@ OMPHALOS_PRICING: Mapping[str, Sequence[tuple[date, ModelPricing]]] = {
         (PRICE_CUT_2026_07_30, _per_million(0.20, 0.02, 1.20)),
         (_LAUNCH, _per_million(1.00, 0.10, 6.00)),
     ],
-    # gpt-5.4 family — the archived sweeps under `experiments/previous/`
+    # gpt-5.4 family — the archived sweeps under `obsolete/experiments/previous/`
     # all ran on the dated snapshot; the bare name is listed so the
     # family rate is documented in one place.
     "gpt-5.4": [(_LAUNCH, _per_million(2.50, 0.25, 15.00))],

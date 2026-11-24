@@ -26,7 +26,7 @@ from runtime.tool_budget import ToolLimits  # noqa: E402
 
 ROOT = OMPHALOS_ROOT
 
-CAMPAIGN = ROOT / "experiments/campaigns/ace_bounded_20260908"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_bounded_20260908"
 
 
 def digest(path: Path) -> str:
@@ -67,7 +67,7 @@ def main() -> None:
     cells = json.loads((CAMPAIGN / "validation_cells.json").read_text())
     prior_path = (
         ROOT
-        / "experiments/campaigns/ace_review_20260908/development_cells.json"
+        / "obsolete/experiments/campaigns/ace_review_20260908/development_cells.json"
     )
     prior = json.loads(prior_path.read_text())
     old = {
@@ -75,7 +75,7 @@ def main() -> None:
         for n, row in prior.items()
         if "__x3-r64__" in n and n.endswith("__seed0")
     }
-    run = ROOT / "experiments/output/ace_bounded_validation/configs"
+    run = ROOT / "obsolete/experiments/output/ace_bounded_validation/configs"
     hashes = {str(prior_path.relative_to(ROOT)): digest(prior_path)}
     failures: list[dict[str, Any]] = []
     discordant: list[dict[str, Any]] = []

@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 
 from ace.ace_playbook import Playbook
-from experiments.ace.ace_adaptation import VARIANTS
-from experiments.ace.ace_bounded_experiment import BoundedConfig, INCUMBENT
-from experiments.ace.ace_models_roles import call_config, make_step, proposals
+from obsolete.experiments.ace.ace_adaptation import VARIANTS
+from obsolete.experiments.ace.ace_bounded_experiment import BoundedConfig, INCUMBENT
+from obsolete.experiments.ace.ace_models_roles import call_config, make_step, proposals
 from experiments.common import ace_model_campaign as cm
 from tools.analysis.paired_evaluation import Observation
 
@@ -73,7 +73,7 @@ def test_rendered_role_arguments_change_only_model_effort() -> None:
 
 
 def test_explicit_incumbent_is_prompt_neutral() -> None:
-    artifact = "experiments/campaigns/ace_bounded_20260908/artifact_v2.json"
+    artifact = "obsolete/experiments/campaigns/ace_bounded_20260908/artifact_v2.json"
     bench, (file, _) = next(
         iter(cm.mf.load_partition("benchmarks/trainX.txt").items())
     )
@@ -198,7 +198,7 @@ def test_embedding_receipts_reconcile(tmp_path: Path) -> None:
 
 
 def test_independent_role_screens_share_one_batch() -> None:
-    from experiments.ace import ace_models_experiment as driver
+    from obsolete.experiments.ace import ace_models_experiment as driver
 
     panel = [f"case{i}" for i in range(8)]
     batches: list[list[cm.ModelProofConfig]] = []

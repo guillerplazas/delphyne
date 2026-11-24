@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 import delphyne as dp
 from delphyne.stdlib.queries import create_prompt
-from experiments.ace import ace_attribution_experiment as c
+from obsolete.experiments.ace import ace_attribution_experiment as c
 from experiments.common.ace_pools import POOLS
 from runtime.model_registry import make_model
 from runtime.campaign_budget import CampaignResponsesModel
@@ -34,7 +34,7 @@ def audit(event,args):
         if '/benchmarks/' in args[0] and args[0].endswith(('trainX.txt','validationX.txt','testX.txt')):
             raise AssertionError(args[0])
 sys.addaudithook(audit)
-from experiments.ace import ace_adaptation
+from obsolete.experiments.ace import ace_adaptation
 assert 'x3-offline' in ace_adaptation.VARIANTS
 """
     subprocess.run([sys.executable, "-c", code], cwd=c.ROOT, check=True)

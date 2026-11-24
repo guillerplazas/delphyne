@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from experiments.resource_completion_experiment import (
+from obsolete.experiments.resource_completion_experiment import (
     ARMS,
     CAMPAIGN,
     OUTPUT,

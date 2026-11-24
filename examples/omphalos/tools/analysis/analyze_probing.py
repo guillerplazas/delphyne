@@ -22,7 +22,7 @@ anywhere:
     python -m tools.analysis.analyze_probing
 
 Outputs a markdown report and one outline file per tool-using config
-under `experiments/output/probing_analysis/`.
+under `obsolete/experiments/output/probing_analysis/`.
 """
 
 from runtime.paths import OMPHALOS_ROOT
@@ -42,7 +42,7 @@ import yaml
 from runtime.pytanque_utils import AUTOMATION_BATTERY  # noqa: E402
 
 _OMPHALOS = OMPHALOS_ROOT
-_OUTPUT = _OMPHALOS / "experiments" / "output"
+_OUTPUT = _OMPHALOS / "obsolete" / "experiments" / "output"
 _ANALYSIS_DIR = _OUTPUT / "probing_analysis"
 
 _INSTANCE_PREFIX = "Prove the following theorem"

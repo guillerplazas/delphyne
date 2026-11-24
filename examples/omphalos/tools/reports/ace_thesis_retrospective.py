@@ -13,10 +13,10 @@ import re
 from typing import Any
 
 from ace.ace_playbook import Playbook
-from experiments.ace_thesis import campaign as c
-from experiments.ace_thesis.artifact import fingerprint
-from experiments.ace_thesis.design import families
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis.artifact import fingerprint
+from obsolete.experiments.ace_thesis.design import families
+from obsolete.experiments.ace_sanitized.scope import partition
 from tools.analysis.paired_evaluation import (
     Observation,
     compare,
@@ -70,7 +70,7 @@ def canonical(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     campaign = "ace_economy_refinement_20260916"
     path = (
         c.ROOT
-        / "experiments/campaigns"
+        / "obsolete/experiments/campaigns"
         / campaign
         / "operations/incident01.json"
     )
@@ -192,7 +192,7 @@ def paired(
 
 def registered_comparisons(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     indexed = {r["path"]: r for r in rows}
-    attr = c.ROOT / "experiments/campaigns/ace_attribution_20260912"
+    attr = c.ROOT / "obsolete/experiments/campaigns/ace_attribution_20260912"
     refs = json.loads((attr / "references.json").read_text())["validation"]
     inventory = json.loads((attr / "execution_inventory.json").read_text())[
         "inference"
@@ -266,7 +266,7 @@ def registered_comparisons(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def bullet_catalog(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     paths = sorted(
         p
-        for p in (c.ROOT / "experiments/playbooks").glob("*.yaml")
+        for p in (c.ROOT / "obsolete/experiments/playbooks").glob("*.yaml")
         if ".provenance." not in p.name
         and ".triggers." not in p.name
         and not any(

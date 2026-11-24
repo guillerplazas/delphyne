@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 from ace.ace_grounded import Checked
-from experiments import ace_economy_experiment as c
+from obsolete.experiments import ace_economy_experiment as c
 from prove_economy import SessionWindow, interaction_groups
 from prove_grounded import ProposeProofScriptGrounded
 from runtime import pytanque_utils as pt
@@ -129,7 +129,7 @@ def test_reference_policy_exactly_replays_paid_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = (
-        c.ROOT / "experiments/output/ace_revision_20260913/validation/configs"
+        c.ROOT / "obsolete/experiments/output/ace_revision_20260913/validation/configs"
     )
     paths = sorted(root.glob("validation__candidate__*__seed0"))[:3]
     assert len(paths) == 3

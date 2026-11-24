@@ -17,12 +17,12 @@ from pydantic import TypeAdapter
 from delphyne.stdlib.models import LLMRequest, UserMessage
 from delphyne.stdlib.openai_api import OpenAIResponsesModel
 
-from experiments.ace_x3_reproduction.accounting import price, reserve
-from experiments.ace_x3_reproduction import campaign as c
-from experiments.ace_x3_reproduction import diagnostics
-from experiments.ace_x3_reproduction.transport import ReproductionModel
-from experiments.ace_thesis.design import schedule
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_x3_reproduction.accounting import price, reserve
+from obsolete.experiments.ace_x3_reproduction import campaign as c
+from obsolete.experiments.ace_x3_reproduction import diagnostics
+from obsolete.experiments.ace_x3_reproduction.transport import ReproductionModel
+from obsolete.experiments.ace_thesis.design import schedule
+from obsolete.experiments.ace_sanitized.scope import partition
 from runtime.campaign_budget import CampaignResponsesModel, Ledger
 from runtime.campaign_pause import CampaignPaused
 from runtime.model_registry import make_model

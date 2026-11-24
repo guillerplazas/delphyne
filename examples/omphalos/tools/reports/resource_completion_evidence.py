@@ -17,7 +17,7 @@ from ace.ace_playbook import AddOp
 from ace.ace_verified_snippets import SnippetBinding, SnippetWitness
 from ace.terminal_evidence import TerminalEvidence, extract_terminal_evidence
 from experiments.common.ace_pools import POOLS
-from experiments.resource_completion_experiment import ROOT, accounting, save
+from obsolete.experiments.resource_completion_experiment import ROOT, accounting, save
 from prove_evidence import BoundCurationDelta, protect_bound_delta
 from runtime.tool_budget import ToolLimits
 
@@ -25,7 +25,7 @@ from runtime.tool_budget import ToolLimits
 def main() -> None:
     if accounting()["receipts"]:
         raise ValueError("Offline evidence must precede paid execution")
-    source = ROOT / "experiments/campaigns/ace_capacity_20260912"
+    source = ROOT / "obsolete/experiments/campaigns/ace_capacity_20260912"
     cells = json.loads((source / "creator_terminal_evidence.json").read_text())
     receipts: list[TerminalEvidence] = []
     for row in cells:

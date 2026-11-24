@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.paths import OMPHALOS_ROOT
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_sanitized.scope import partition
 
 from .artifacts import digest, file_sha, manifest, save
 from .candidate_gate import check as correctness_check

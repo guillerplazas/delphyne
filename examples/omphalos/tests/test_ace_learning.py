@@ -32,7 +32,7 @@ from ace.role_revision import (
     LocalRepair,
 )
 from ace.rocq_snippets import SnippetReceipt, check_snippet
-from experiments import ace_learning_experiment as c
+from obsolete.experiments import ace_learning_experiment as c
 from prove_ace_learning import (
     JudgeLearningEdit,
     ProposeLearningEdits,

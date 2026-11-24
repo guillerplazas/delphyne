@@ -16,8 +16,8 @@ import runtime.pytanque_utils as pt
 from runtime.paths import OMPHALOS_ROOT
 
 ROOT = OMPHALOS_ROOT
-CAMPAIGN = ROOT / "experiments/campaigns/ace_control_cycle_20260909"
-RUN = ROOT / "experiments/output/ace_control_cycle_tuning"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_control_cycle_20260909"
+RUN = ROOT / "obsolete/experiments/output/ace_control_cycle_tuning"
 
 
 def transitions() -> list[ag.TrainingTransition]:

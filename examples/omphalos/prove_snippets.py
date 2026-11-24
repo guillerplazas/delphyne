@@ -334,7 +334,7 @@ def snippet_examples() -> ExampleSelector:
 
 @lru_cache(maxsize=1)
 def example_families() -> dict[str, str]:
-    from experiments.coverage_cycle_experiment import family_map
+    from obsolete.experiments.coverage_cycle_experiment import family_map
 
     return family_map()
 

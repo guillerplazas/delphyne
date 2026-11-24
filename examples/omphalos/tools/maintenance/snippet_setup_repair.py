@@ -14,7 +14,7 @@ install()
 
 import shutil
 
-from experiments.snippet_experiment import CAMPAIGN, OUTPUT, accounting, save
+from obsolete.experiments.snippet_experiment import CAMPAIGN, OUTPUT, accounting, save
 
 
 def main() -> None:

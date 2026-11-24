@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from experiments.ace import ace_contender_benchmark as b
-from experiments.ace.ace_bounded_experiment import BoundedConfig
+from obsolete.experiments.ace import ace_contender_benchmark as b
+from obsolete.experiments.ace.ace_bounded_experiment import BoundedConfig
 
 
 def test_exactly_two_contenders_one_seed_both_partitions() -> None:

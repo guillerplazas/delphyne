@@ -26,13 +26,13 @@ def install() -> None:
     refs = json.loads(
         (
             ROOT
-            / "experiments/campaigns/ace_attribution_20260912/references.json"
+            / "obsolete/experiments/campaigns/ace_attribution_20260912/references.json"
         ).read_text()
     )
     terminals = json.loads(
         (
             ROOT
-            / "experiments/campaigns/ace_capacity_20260912/creator_terminal_evidence.json"
+            / "obsolete/experiments/campaigns/ace_capacity_20260912/creator_terminal_evidence.json"
         ).read_text()
     )
     archives = {
@@ -64,8 +64,8 @@ def install() -> None:
             "docs/thesis_decisions.md",
         )
     }
-    current = ROOT / "experiments/campaigns" / NAME
-    output = ROOT / "experiments/output" / NAME
+    current = ROOT / "obsolete/experiments/campaigns" / NAME
+    output = ROOT / "obsolete/experiments/output" / NAME
 
     def audit(event: str, args: tuple[Any, ...]) -> None:
         if (
@@ -94,21 +94,21 @@ def install() -> None:
             denied |= (
                 p.name not in ("trainX.txt", "validationX.txt") or writing
             )
-        if p.is_relative_to(ROOT / "experiments/campaigns"):
+        if p.is_relative_to(ROOT / "obsolete/experiments/campaigns"):
             denied |= (
-                p.relative_to(ROOT / "experiments/campaigns").parts[0]
+                p.relative_to(ROOT / "obsolete/experiments/campaigns").parts[0]
                 not in allowed
             )
             denied |= writing and not p.is_relative_to(current)
-        if p.is_relative_to(ROOT / "experiments/output"):
-            legacy = ROOT / "experiments/output/ace_snippets_20260913"
+        if p.is_relative_to(ROOT / "obsolete/experiments/output"):
+            legacy = ROOT / "obsolete/experiments/output/ace_snippets_20260913"
             denied |= not (
                 p.is_relative_to(output)
                 or p.is_relative_to(legacy)
                 or any(p.is_relative_to(a) for a in archives)
             )
             denied |= writing and not p.is_relative_to(output)
-        if p.is_relative_to(ROOT / "experiments/previous"):
+        if p.is_relative_to(ROOT / "obsolete/experiments/previous"):
             denied = True
         if denied:
             raise PermissionError(

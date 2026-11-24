@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
-from experiments import ace_economy_experiment as original
-from experiments import ace_economy_validation as main_campaign
+from obsolete.experiments import ace_economy_experiment as original
+from obsolete.experiments import ace_economy_validation as main_campaign
 from runtime.campaign_budget import Ledger
 from runtime.model_registry import price_tokens
 
@@ -121,7 +121,7 @@ if __name__ == "__main__":
     if args.campaign == "main":
         export(main_campaign, main_campaign.BATCHES)
     else:
-        from experiments import (
+        from obsolete.experiments import (
             ace_economy_budget_experiment as budget_campaign,
         )
 

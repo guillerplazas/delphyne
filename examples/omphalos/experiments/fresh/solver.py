@@ -10,10 +10,12 @@ One strategy, `fresh_solver`, with one switch:
   checker closes routine remaining goals itself and says so in the
   prompt.
 
-The prompts are the recorded ones: the templates of the two query classes
-include the audit's `AuditPlainProof` and `ProposeProofScriptACE`
-templates, so the system prompt of the baseline is the text B0 ran with
-(`tests/test_fresh_solver.py` checks this).
+The prompts are the recorded ones. The baseline's system prompt is a
+copy of the audit's `AuditPlainProof` template, which now lies in
+`obsolete/`; the other templates include the shared ones of `prompts/`.
+`tests/test_fresh_solver.py` renders both queries beside the recorded
+ones and compares the text, so the baseline's system prompt is the text
+B0 ran with.
 
 What differs from the recorded programs, for both switches alike
 (`docs/experiment_plan.md`, section 2):
@@ -86,7 +88,6 @@ ERROR_SHARE = 4
 
 PROMPT_DIRS = (
     "experiments/fresh/templates",
-    "experiments/ace_independent_audit/templates",
     "prompts/baselines/agentic",
     "prompts/baselines/standard",
     "prompts/ace/generation",

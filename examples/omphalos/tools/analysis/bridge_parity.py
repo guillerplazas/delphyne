@@ -183,7 +183,7 @@ def main() -> int:
     # An explicit OMPHALOS_CHECK_MEMO=1 still allows memo-on parity.
     os.environ.setdefault("OMPHALOS_CHECK_MEMO", "0")
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument("--run", required=True, help="experiments/output/<run>")
+    ap.add_argument("--run", required=True, help="obsolete/experiments/output/<run>")
     ap.add_argument(
         "--config",
         action="append",
@@ -195,7 +195,7 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
     funs = tuple(s.strip() for s in str(args.funs).split(","))
-    run_dir = _OMPHALOS_DIR / "experiments" / "output" / str(args.run)
+    run_dir = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / str(args.run)
     configs = sorted(p for p in (run_dir / "configs").iterdir() if p.is_dir())
     if args.config:
         wanted = set(cast(list[str], args.config))

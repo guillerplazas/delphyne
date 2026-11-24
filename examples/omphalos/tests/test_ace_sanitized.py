@@ -15,20 +15,20 @@ from delphyne.stdlib.tasks import run_command
 import pytest
 
 from ace.ace_grounded import Checked
-from experiments.ace_sanitized import campaign as c
-from experiments.ace_sanitized.control import (
+from obsolete.experiments.ace_sanitized import campaign as c
+from obsolete.experiments.ace_sanitized.control import (
     Controls,
     ProofTemplates,
     repeated_failure,
 )
-from experiments.ace_sanitized.scope import partition
-from experiments.ace_sanitized.views import (
+from obsolete.experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_sanitized.views import (
     bounded_query,
     checked_view,
     inspection_view,
 )
-from experiments.ace_sanitized.workflow import frontier
-from experiments.economy_refinement.window import RefinedWindow
+from obsolete.experiments.ace_sanitized.workflow import frontier
+from obsolete.experiments.economy_refinement.window import RefinedWindow
 from prove_economy import interaction_groups
 from prove_grounded import ProposeProofScriptGrounded
 from runtime import pytanque_utils as pt
@@ -247,7 +247,7 @@ def test_whole_panel_liability_and_cost_coverage_frontier(
 @pytest.mark.parametrize("arm", ["agentic", "ace"])
 def test_disabled_controls_exactly_replay_paid_reference(arm: str) -> None:
     # This module exposes only validation artifacts, never an eager X loader.
-    from experiments import ace_economy_validation as reference
+    from obsolete.experiments import ace_economy_validation as reference
 
     theorem = next(iter(partition("validation")))
     job = reference.Config("validation", arm, theorem, 0)

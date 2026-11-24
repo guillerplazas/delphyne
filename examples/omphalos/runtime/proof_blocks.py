@@ -10,7 +10,7 @@ block's closing fence and the unfinished block's opening fence is taken
 as "the last block": the checker then receives prose, or an empty string,
 as if it were a proof, and the model is told its "proof" failed. The
 independent audit found 23 of 27 capped replies parsed to an empty string
-(`report/ace_independent_audit/long_report.md`, *Output repetition*).
+(`obsolete/report/ace_independent_audit/long_report.md`, *Output repetition*).
 
 This module reads the blocks in order instead, so a closing fence is
 never an opener, and it tells a cut-off reply apart from a reply without

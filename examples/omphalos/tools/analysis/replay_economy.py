@@ -20,8 +20,8 @@ from unittest.mock import patch
 from delphyne.stdlib.commands.run_strategy import run_strategy
 from delphyne.stdlib.tasks import run_command
 
-from experiments import ace_economy_experiment as base
-from experiments import ace_economy_validation as scoped
+from obsolete.experiments import ace_economy_experiment as base
+from obsolete.experiments import ace_economy_validation as scoped
 from runtime.campaign_budget import CampaignResponsesModel, Ledger
 
 
@@ -135,7 +135,7 @@ def main() -> None:
     args = parser.parse_args()
     module: Any = scoped
     if args.campaign == "budget":
-        from experiments import ace_economy_budget_experiment
+        from obsolete.experiments import ace_economy_budget_experiment
 
         module = ace_economy_budget_experiment
     allowed = (

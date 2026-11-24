@@ -23,7 +23,7 @@ from runtime.tool_budget import ToolLimits
 from tools.reports.grounded_report import write_new, families
 import experiments.common.miniF2F_bench as mf
 
-CAMPAIGN = ROOT / "experiments/campaigns/ace_applicability_20260909"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_applicability_20260909"
 PANEL: tuple[tuple[str, int, bool], ...] = (
     ("amc12a_2002_p13", 35, True),
     ("amc12a_2002_p13", 37, False),
@@ -70,7 +70,7 @@ def source(
     if bench not in allowed:
         raise ValueError("source is not trainX")
     directories = list(
-        (ROOT / f"experiments/output/{run}/configs").glob(f"{bench}__*")
+        (ROOT / f"obsolete/experiments/output/{run}/configs").glob(f"{bench}__*")
     )
     if len(directories) != 1:
         raise ValueError("ambiguous source cell")
@@ -322,7 +322,7 @@ def seal() -> None:
     paths.extend(
         ROOT / p
         for p in (
-            "experiments/ace/ace_applicability_experiment.py",
+            "obsolete/experiments/ace/ace_applicability_experiment.py",
             "tools/reports/ace_applicability_report.py",
             "benchmarks/trainX.txt",
             "benchmarks/validationX.txt",
@@ -457,7 +457,7 @@ def accounting(phase: str) -> tuple[dict[str, float], dict[str, Any]]:
 
 
 def report(phase: str) -> None:
-    from experiments.ace.ace_applicability_experiment import configs, name
+    from obsolete.experiments.ace.ace_applicability_experiment import configs, name
     from tools.analysis.cell_records import cells_of_run
     from tools.analysis.paired_evaluation import (
         Observation,
@@ -470,7 +470,7 @@ def report(phase: str) -> None:
     target = CAMPAIGN / f"report_{phase}.json"
     if target.exists():
         raise ValueError("report already frozen")
-    run = ROOT / f"experiments/output/ace_applicability_{phase}"
+    run = ROOT / f"obsolete/experiments/output/ace_applicability_{phase}"
     records = {r.name: r for r in cells_of_run(run)}
     costs, bill = accounting(phase)
     expected_configs = configs(phase)

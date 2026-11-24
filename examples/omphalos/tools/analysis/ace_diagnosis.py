@@ -36,9 +36,9 @@ every number is regenerable, `--json` writes them all.
 
 Usage:
     python -m tools.analysis.ace_diagnosis \\
-        --baseline experiments/output/x_validation_agentic \\
-        --arm experiments/output/ace_x_validation_ace_x5_offline_rv3_agentic \\
-        [--arm ...] [--triggers experiments/playbooks/<t>.yaml] [--json out]
+        --baseline obsolete/experiments/output/x_validation_agentic \\
+        --arm obsolete/experiments/output/ace_x_validation_ace_x5_offline_rv3_agentic \\
+        [--arm ...] [--triggers obsolete/experiments/playbooks/<t>.yaml] [--json out]
 """
 
 from runtime.paths import OMPHALOS_ROOT

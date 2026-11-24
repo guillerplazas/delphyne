@@ -1,14 +1,14 @@
 """
 Regenerate the chart data embedded in the cost report.
 
-The report at `report/meeting_report.html` carries its
+The report at `obsolete/report/meeting_report.html` carries its
 data inline as JSON, so the published page is a single self-contained
 file with no network dependency. That is the right shape for an
 artifact and the wrong shape for a number you might have to defend, so
 this script is the bridge: it recomputes every series from the recorded
 runs and rewrites the JSON blocks in place, leaving the prose untouched.
 
-The report lives in `report/`, not under `experiments/output/`, because
+The report lives in `report/`, not under `obsolete/experiments/output/`, because
 `make clean-experiments` deletes that tree — the page is source, not
 output, even though everything in it is derived from output.
 
@@ -56,9 +56,9 @@ from runtime.model_registry import price_tokens
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-REPORT = "report/meeting_report.html"
+REPORT = "obsolete/report/meeting_report.html"
 
-LEGACY_REPORT = "report/cost_report.html"
+LEGACY_REPORT = "obsolete/report/cost_report.html"
 """
 The 2026-08-12 report. It stays published as a snapshot and is no
 longer regenerated: one generator feeding one live report is what keeps
@@ -148,7 +148,7 @@ def _billed(cache: Path, model: str) -> list[float]:
 
 
 def _rows(run: str, keep: Callable[[Row], bool]) -> list[Row]:
-    path = _OMPHALOS_DIR / "experiments" / "output" / run
+    path = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run
     summary = path / "results_summary.csv"
     assert summary.exists(), f"no summary for {run}"
     with summary.open() as f:
@@ -158,7 +158,7 @@ def _rows(run: str, keep: Callable[[Row], bool]) -> list[Row]:
 def _traces(
     run: str, keep: Callable[[Row], bool], toolset_seg: str
 ) -> list[Trace]:
-    base = _OMPHALOS_DIR / "experiments" / "output" / run / "configs"
+    base = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run / "configs"
     out: list[Trace] = []
     for r in _rows(run, keep):
         name = f"{r['bench_name']}__{toolset_seg}__{r['model_name']}__seed0"
@@ -369,7 +369,7 @@ def build_baseline() -> dict[str, dict[str, list[dict[str, Any]]]]:
     curve and read as a cost difference.
     """
     run = "baseline_api"
-    path = _OMPHALOS_DIR / "experiments" / "output" / run
+    path = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run
     if not (path / "results_summary.csv").exists():
         return {}
     partition = _partition_of()
@@ -499,7 +499,7 @@ def build_taxonomy() -> dict[str, dict[str, int]]:
     }
     out: dict[str, dict[str, int]] = {}
     for label, run in runs.items():
-        path = _OMPHALOS_DIR / "experiments" / "output" / run
+        path = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run
         if not (path / "results_summary.csv").exists():
             continue
         out[label] = {

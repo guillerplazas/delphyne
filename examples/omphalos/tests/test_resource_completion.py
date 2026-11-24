@@ -24,7 +24,7 @@ from delphyne.stdlib.tasks import run_command
 from openai.types.responses import ResponseUsage
 import pytest
 
-from experiments import resource_completion_experiment as c
+from obsolete.experiments import resource_completion_experiment as c
 from prove_resource_completion import CompletionResponsesModel
 from runtime.campaign_budget import CampaignExhausted, Ledger
 from runtime.model_registry import pricing_for

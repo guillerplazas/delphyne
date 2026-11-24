@@ -4,7 +4,7 @@ Both harnesses: python -m tools.reports.coverage_cycle_audit preflight
 or training / validation. No paid calls, no test access.
 """
 
-from experiments import coverage_cycle_experiment as c
+from obsolete.experiments import coverage_cycle_experiment as c
 from collections import Counter, defaultdict
 from dataclasses import asdict
 import json

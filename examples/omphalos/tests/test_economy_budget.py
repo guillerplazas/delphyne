@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 
-from experiments import ace_economy_experiment as base
-from experiments import ace_economy_budget_experiment as follow
-from experiments import ace_economy_validation as scoped
+from obsolete.experiments import ace_economy_experiment as base
+from obsolete.experiments import ace_economy_budget_experiment as follow
+from obsolete.experiments import ace_economy_validation as scoped
 from runtime.campaign_budget import Ledger
 
 

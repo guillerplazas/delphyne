@@ -224,7 +224,7 @@ def test_practical_gate_and_holm() -> None:
 
 
 def test_registered_configs_and_locks() -> None:
-    from experiments.ace.change_control_experiment import (
+    from obsolete.experiments.ace.change_control_experiment import (
         configs,
         authorize,
         name,

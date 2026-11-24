@@ -45,7 +45,7 @@ Usage:
     python -m tools.analysis.stop_rule_replay --arm A0 --markdown out.md
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT
 
 # pyright: strict
 
@@ -74,10 +74,10 @@ from runtime.stall import (  # noqa: E402
 )
 
 CELLS = (
-    OMPHALOS_ROOT / "report/ace_independent_audit/writing_brief_v2/cells.csv"
+    OBSOLETE_ROOT / "report/ace_independent_audit/writing_brief_v2/cells.csv"
 )
 REPLAYS = (
-    OMPHALOS_ROOT / "report/ace_independent_audit/budget_replay_cells.json"
+    OBSOLETE_ROOT / "report/ace_independent_audit/budget_replay_cells.json"
 )
 PAID = "paid model run"
 ALLOWANCE = "0.1"
@@ -387,7 +387,7 @@ def steps_of_cache(cache: Path) -> tuple[Step, ...]:
 
 
 def _load(row: Mapping[str, str]) -> Attempt:
-    cache = OMPHALOS_ROOT / row["raw_directory"] / "cache.yaml"
+    cache = OBSOLETE_ROOT / row["raw_directory"] / "cache.yaml"
     return Attempt(
         cell=row["cell"],
         stage=row["stage"],

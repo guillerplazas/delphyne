@@ -95,8 +95,7 @@ def main() -> int:
     args = ap.parse_args()
     cache = (
         _OMPHALOS_DIR
-        / "experiments"
-        / "output"
+        / "obsolete" / "experiments" / "output"
         / str(args.run)
         / "configs"
         / str(args.config)

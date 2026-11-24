@@ -20,8 +20,8 @@ from typing import Any
 
 import yaml
 
-from experiments import snippet_experiment as c
-from experiments.resource_completion_experiment import token_summary
+from obsolete.experiments import snippet_experiment as c
+from obsolete.experiments.resource_completion_experiment import token_summary
 from ace.ace_grounded import failure_category
 
 

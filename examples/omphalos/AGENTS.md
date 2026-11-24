@@ -121,11 +121,11 @@ either.
 ## Canonical configuration
 
 - **Naming standard:** the independent ACE audit,
-  `report/ace_independent_audit/long_report.md` (arm table under
+  `obsolete/report/ace_independent_audit/long_report.md` (arm table under
   *Experimental contracts*, results under *Complete frozen-book results*,
   pipeline versions under *Several different baselines had become mixed
   together*). Corrected figures come from its V2 evidence index,
-  `report/ace_independent_audit/writing_brief_v2/sources.md`. Use its names;
+  `obsolete/report/ace_independent_audit/writing_brief_v2/sources.md`. Use its names;
   names in older documents are historical.
 - **Original 20-problem partitions:** `gpt-5.6-luna`, `toolset="core"`,
   `reasoning_effort="medium"`, Responses API, `LUNA_DOLLAR_CAP = 0.05` per
@@ -200,7 +200,7 @@ either.
   problems to adaptation, failure mining, curation or prompt edits.
   Choose and hash the artifact before confirmation; a null result does
   not authorize tuning on its failures. Protocol and accounting are in
-  `experiments/campaigns/ace_review_20260908/README.md`.
+  `obsolete/experiments/campaigns/ace_review_20260908/README.md`.
 - Definitions: `show_definitions=True` (`XAgenticConfig` default) renders
   the problem file's own `Definition`/`Fixpoint`/`Notation` preamble;
   the frozen strategies keep it off so archived prompts replay. Never
@@ -256,7 +256,15 @@ authorizes nothing; Guille launches.
 
 - `rocq_skills_data/` — vendored repository, never modify.
 - `miniF2F/` — benchmark statements, never modify.
-- `experiments/output/`, `experiments/previous/` — frozen measurements.
+- `obsolete/` — the experiments of July to October 2026 with their
+  outputs, campaigns and reports (moved 2026-11-24): frozen paid
+  measurements and no control for a fresh run. Never edit or delete;
+  nothing is launched from it and new code does not import from it. A
+  path in a record older than the move (`experiments/output/...`,
+  `report/ace_...`) is read relative to it (`obsolete/README.md`).
+- `experiments/output/`, `experiments/campaigns/`, `report/ladon_v2/` —
+  measurements of Ladon and of the fresh runs: frozen once written. Never
+  run a formatter or a rewrite over a whole folder; name the files.
 - No functional rocq-mcp references in product files; MCP-discovered
   capabilities count only once reproduced as Delphyne tools.
 
@@ -288,8 +296,8 @@ recorded*) shows them side by side.
 - `memory/` — *what is the audited result, so I don't redo it?* One file per
   campaign or fact, indexed by `memory/MEMORY.md`; shared by both harnesses
   and symlinked from Claude Code's memory directory (`memory/README.md`).
-- `report/`, `docs/*_report.md` and campaign READMEs — the full evidence
-  (results, denominators, costs).
+- `report/`, `obsolete/report/`, `docs/*_report.md` and campaign READMEs —
+  the full evidence (results, denominators, costs).
 - `AGENTS.md` (this file) and the root one, each with a `CLAUDE.md`
   symlink beside it.
 

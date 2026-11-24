@@ -29,7 +29,7 @@ import pytest
 from ace import ace_goal_visibility as visibility
 from ace import ace_grounded as ag
 from ace.ace_verified_snippets import SnippetWitness, preserve_verified_snippet
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 from runtime.campaign_budget import CampaignResponsesModel
 from runtime.model_registry import pricing_for
 from runtime.replay_admission import (

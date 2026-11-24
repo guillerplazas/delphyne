@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from experiments import ace_economy_validation as c  # noqa: E402
+from obsolete.experiments import ace_economy_validation as c  # noqa: E402
 
 LABELS = dict(
     agentic="Non-ACE",

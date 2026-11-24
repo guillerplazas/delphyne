@@ -15,16 +15,16 @@ from delphyne.stdlib.tasks import run_command
 import pytest
 
 from ace.ace_grounded import Checked
-from experiments import ace_economy_refinement_experiment as c
-from experiments import ace_economy_validation as reference
-from experiments.economy_refinement.policy import EconomyTemplates, identity
-from experiments.economy_refinement.rendering import (
+from obsolete.experiments import ace_economy_refinement_experiment as c
+from obsolete.experiments import ace_economy_validation as reference
+from obsolete.experiments.economy_refinement.policy import EconomyTemplates, identity
+from obsolete.experiments.economy_refinement.rendering import (
     compact_query,
     feedback_view,
     fingerprint,
     tool_view,
 )
-from experiments.economy_refinement.window import RefinedWindow
+from obsolete.experiments.economy_refinement.window import RefinedWindow
 from prove_economy import interaction_groups
 from prove_grounded import ProposeProofScriptGrounded
 from runtime import pytanque_utils as pt

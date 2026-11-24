@@ -132,7 +132,7 @@ def stored_params(run: str) -> dict[str, dict[str, Any]]:
     that would quietly re-issue the request.
     """
     state_file = (
-        _OMPHALOS_DIR / "experiments" / "output" / run / "experiment.yaml"
+        _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run / "experiment.yaml"
     )
     assert state_file.exists(), f"no experiment.yaml in {run}"
     raw: Any = yaml.safe_load(state_file.read_text())
@@ -179,7 +179,7 @@ def replay_config(
     Every field except the budget comes from the stored config, so the
     replayed run differs from the archived one in exactly one way.
     """
-    output_dir = _OMPHALOS_DIR / "experiments" / "output" / run
+    output_dir = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run
     config = _rebuild_config(params, cap)
     args = config.instantiate(None)
     args.cache_file = f"configs/{config_name}/cache.yaml"
@@ -223,7 +223,7 @@ def replay_config(
 
 def replay_run(run: str, model: str, cap: float, seed: int) -> list[Replayed]:
     """Replay every config of one run under the given cap."""
-    summary = _OMPHALOS_DIR / "experiments" / "output" / run / SUMMARY_NAME
+    summary = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run / SUMMARY_NAME
     assert summary.exists(), f"no summary for {run}"
     rows: dict[str, dict[str, str]] = {}
     with summary.open() as f:

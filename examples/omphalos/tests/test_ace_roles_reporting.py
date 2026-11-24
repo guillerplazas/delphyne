@@ -12,7 +12,7 @@ from typing import Any
 
 from pytest import MonkeyPatch
 
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from tools.reports.ace_roles_results import economics, exposure, paired
 
 

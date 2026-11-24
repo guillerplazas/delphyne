@@ -16,9 +16,9 @@ from typing import Any
 
 import yaml
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_thesis.artifact import fingerprint
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis.artifact import fingerprint
+from obsolete.experiments.ace_sanitized.scope import partition
 from runtime.model_registry import price_tokens
 from tools.reports.ace_thesis import export_csv
 
@@ -115,7 +115,7 @@ def main() -> None:
     receipts: list[dict[str, Any]] = []
     for arm, campaign in LEDGERS.items():
         records[arm] = {}
-        ledger = c.ROOT / "experiments/campaigns" / campaign / "ledger.sqlite3"
+        ledger = c.ROOT / "obsolete/experiments/campaigns" / campaign / "ledger.sqlite3"
         paths = historical["source_paths_" + arm.removesuffix("_seed1")]
         if arm == "b_seed1":
             paths = [p.removesuffix("__seed0") + "__seed1" for p in paths]

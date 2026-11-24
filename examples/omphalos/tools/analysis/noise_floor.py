@@ -35,7 +35,7 @@ Usage:
     python -m tools.analysis.noise_floor --markdown out.md --json out.json
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT
 
 # pyright: strict
 
@@ -53,7 +53,7 @@ import tools.analysis.arm_names as arm_names  # noqa: E402
 import tools.analysis.audit_cells as audit_cells  # noqa: E402
 
 CELLS = (
-    OMPHALOS_ROOT / "report/ace_independent_audit/writing_brief_v2/cells.csv"
+    OBSOLETE_ROOT / "report/ace_independent_audit/writing_brief_v2/cells.csv"
 )
 PAID = "paid model run"
 ALLOWANCE = "0.1"
@@ -294,7 +294,7 @@ def analyse(
                 )
             )
     return dict(
-        source=str(CELLS.relative_to(OMPHALOS_ROOT)),
+        source=str(CELLS.relative_to(OBSOLETE_ROOT)),
         panels=len(panels),
         problems_per_panel=problems,
         draw_pairs=sum(c[0] for c in clusters),

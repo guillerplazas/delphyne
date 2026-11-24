@@ -5,7 +5,7 @@ Why this exists: Delphyne's `price` budget metric is computed at
 request time from whatever `ModelPricing` the model was built with. The
 stdlib table infers an unknown model's rate from the longest matching
 name prefix, so every archived `gpt-5.4-2026-03-05` run in
-`experiments/previous/` was billed at `gpt-5` rates — 1.25 / 0.125 /
+`obsolete/experiments/previous/` was billed at `gpt-5` rates — 1.25 / 0.125 /
 10.00 instead of 2.50 / 0.25 / 15.00 per M tokens, i.e. ~1.75x too
 cheap. See `runtime/model_registry.py`, which now refuses to guess.
 
@@ -31,7 +31,7 @@ corrected `price` and the original as `price_as_billed`.
 Usage:
     python -m tools.analysis.reprice                     # check the default roots
     python -m tools.analysis.reprice --write             # also emit repriced CSVs
-    python -m tools.analysis.reprice experiments/output  # check one root
+    python -m tools.analysis.reprice obsolete/experiments/output  # check one root
     python -m tools.analysis.reprice --group-by toolset  # split runs per toolset
 
 Rates are *dated* (`OMPHALOS_PRICING` holds a history per model), so a
@@ -73,7 +73,7 @@ from runtime.model_registry import (
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-DEFAULT_ROOTS = ("experiments/output", "experiments/previous")
+DEFAULT_ROOTS = ("obsolete/experiments/output", "obsolete/experiments/previous")
 
 SUMMARY_NAME = "results_summary.csv"
 REPRICED_NAME = "results_summary.repriced.csv"

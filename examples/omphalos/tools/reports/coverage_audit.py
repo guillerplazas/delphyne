@@ -10,7 +10,7 @@ import argparse
 import json
 from typing import Any, cast
 
-from experiments import coverage_experiment as c
+from obsolete.experiments import coverage_experiment as c
 from tools.reports.ace_mechanisms_audit import summarize
 from tools.analysis.failure_analysis import refine_class
 

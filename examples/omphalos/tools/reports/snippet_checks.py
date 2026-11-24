@@ -26,7 +26,7 @@ def cases() -> list[dict[str, Any]]:
     w = json.loads(
         (
             ROOT
-            / "experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
+            / "obsolete/experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
         ).read_text()
     )
     context = context_for(
@@ -87,7 +87,7 @@ def main() -> None:
     if sys.argv[1:] == ["--cases"]:
         print(json.dumps(cases(), sort_keys=True))
         return
-    from experiments.snippet_experiment import CAMPAIGN, save, sha
+    from obsolete.experiments.snippet_experiment import CAMPAIGN, save, sha
 
     modes: dict[str, Any] = {}
     for mode in ("socket", "stdio"):

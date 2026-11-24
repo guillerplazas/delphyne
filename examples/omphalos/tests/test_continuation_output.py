@@ -124,7 +124,7 @@ def test_refusal_tools_incomplete_and_unstructured_unchanged() -> None:
 def test_recorded_api_duplicate() -> None:
     fixture = (
         ROOT
-        / "experiments/campaigns/ace_mechanisms_20260910/stored_response_audit.json"
+        / "obsolete/experiments/campaigns/ace_mechanisms_20260910/stored_response_audit.json"
     )
     original = Response.model_validate(json.loads(fixture.read_text()))
     req = LLMRequest(

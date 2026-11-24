@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from experiments import writer_draft_experiment as c
+from obsolete.experiments import writer_draft_experiment as c
 
 
 def main() -> None:

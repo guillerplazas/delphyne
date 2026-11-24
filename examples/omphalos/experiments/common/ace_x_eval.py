@@ -6,18 +6,18 @@ An evaluation cell is the canonical luna configuration
 with the render version the playbook was *adapted* under (from its
 `.provenance.yaml` sidecar), definitions shown, and is paired against
 the baseline cell of the same problem and seed in
-`experiments/output/x_{validation,test}_agentic`.
+`obsolete/experiments/output/x_{validation,test}_agentic`.
 
 Flags, parsed ONCE at import into `SELECTION` (and stripped from
 `sys.argv` before `fire` sees them):
 
-- `--playbook=<file under experiments/playbooks/>` — the frozen
+- `--playbook=<file under obsolete/experiments/playbooks/>` — the frozen
   playbook; its sha256 is part of the config identity and of the
   directory name.
 - `--injection=full|top<k>|triggered` — injection mode (default
   `full`). `triggered` is hint on error (2026-09-05): no playbook in
   the prompt, bullets attached to matching verifier rejections; it
-  needs `--triggers=<file under experiments/playbooks/>` (default
+  needs `--triggers=<file under obsolete/experiments/playbooks/>` (default
   `<playbook stem>.triggers.yaml`) and takes `--max_hints=K`
   (default 3). Such cells are `ACETriggeredConfig`s in a
   `acet_x_<part>_<stem>_k<K>_agentic` directory.
@@ -67,7 +67,7 @@ from ace.ace_triggers import (  # noqa: E402
 )
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
-PLAYBOOKS_DIR = _OMPHALOS_DIR / "experiments" / "playbooks"
+PLAYBOOKS_DIR = _OMPHALOS_DIR / "obsolete" / "experiments" / "playbooks"
 
 DEFAULT_PLAYBOOK = "ace_x_offline.yaml"
 FALLBACK_RENDER_VERSION = 2
@@ -81,7 +81,7 @@ RenderSource = Literal["provenance", "override", "fallback"]
 class EvalSelection:
     playbook_name: str
     playbook_file: str
-    """Relative path (`experiments/playbooks/<name>`), the config field."""
+    """Relative path (`obsolete/experiments/playbooks/<name>`), the config field."""
     sha256: str
     injection: str
     render_version: int
@@ -161,7 +161,7 @@ def _parse_selection() -> EvalSelection:
             f"{tname} was built for playbook {table.playbook_sha256[:8]},"
             f" not {name} ({pb_sha[:8]})"
         )
-        triggers_file = f"experiments/playbooks/{tname}"
+        triggers_file = f"obsolete/experiments/playbooks/{tname}"
         triggers_sha = table.sha256()
         if max_hints_flag is not None:
             max_hints = int(max_hints_flag)
@@ -196,7 +196,7 @@ def _parse_selection() -> EvalSelection:
         )
     return EvalSelection(
         playbook_name=name,
-        playbook_file=f"experiments/playbooks/{name}",
+        playbook_file=f"obsolete/experiments/playbooks/{name}",
         sha256=Playbook.load(path).sha256(),
         injection=injection,
         render_version=rv,
@@ -256,12 +256,12 @@ def arm_output_dir(part: str, sel: EvalSelection = SELECTION) -> str:
             else f"_r{sel.selection_rule}"
         )
         return (
-            f"experiments/output/acet_x_{part}_{sel.stem}"
+            f"obsolete/experiments/output/acet_x_{part}_{sel.stem}"
             f"_k{sel.max_hints}{rule}_agentic"
         )
     suffix = "" if sel.injection == "full" else f"_{sel.injection}"
     return (
-        f"experiments/output/ace_x_{part}_{sel.stem}{suffix}"
+        f"obsolete/experiments/output/ace_x_{part}_{sel.stem}{suffix}"
         f"_rv{sel.render_version}_agentic"
     )
 

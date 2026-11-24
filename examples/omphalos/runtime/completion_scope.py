@@ -25,16 +25,16 @@ def install() -> None:
     global _installed
     if _installed:
         return
-    campaign = ROOT / "experiments/campaigns" / CAMPAIGN_NAME
-    output = ROOT / "experiments/output" / CAMPAIGN_NAME
+    campaign = ROOT / "obsolete/experiments/campaigns" / CAMPAIGN_NAME
+    output = ROOT / "obsolete/experiments/output" / CAMPAIGN_NAME
     # Explicitly authorized continuation of the same development-only work.
     snippet_name = "ace_snippets_20260913"
-    snippet_output = ROOT / "experiments/output" / snippet_name
+    snippet_output = ROOT / "obsolete/experiments/output" / snippet_name
     refs = json.loads(
         (
             ROOT
             / (
-                "experiments/campaigns/ace_attribution_20260912/references.json"
+                "obsolete/experiments/campaigns/ace_attribution_20260912/references.json"
             )
         ).read_text()
     )
@@ -42,7 +42,7 @@ def install() -> None:
         (
             ROOT
             / (
-                "experiments/campaigns/ace_capacity_20260912/creator_terminal_evidence.json"
+                "obsolete/experiments/campaigns/ace_capacity_20260912/creator_terminal_evidence.json"
             )
         ).read_text()
     )
@@ -87,16 +87,16 @@ def install() -> None:
             denied |= path.resolve() not in permitted_problems
         if path.is_relative_to(ROOT / "benchmarks"):
             denied |= path.name not in ("trainX.txt", "validationX.txt")
-        if path.is_relative_to(ROOT / "experiments/output"):
+        if path.is_relative_to(ROOT / "obsolete/experiments/output"):
             denied |= not (
                 path.is_relative_to(output)
                 or path.is_relative_to(snippet_output)
                 or any(path.is_relative_to(p) for p in archives)
             )
-        if path.is_relative_to(ROOT / "experiments/previous"):
+        if path.is_relative_to(ROOT / "obsolete/experiments/previous"):
             denied = True
-        if path.is_relative_to(ROOT / "experiments/campaigns"):
-            relative = path.relative_to(ROOT / "experiments/campaigns")
+        if path.is_relative_to(ROOT / "obsolete/experiments/campaigns"):
+            relative = path.relative_to(ROOT / "obsolete/experiments/campaigns")
             denied |= relative.parts[0] not in allowed_campaigns
         # Frozen input files are read-only even during offline verification.
         mode = args[1] if len(args) > 1 else None
@@ -110,10 +110,10 @@ def install() -> None:
         )
         if writing and (
             any(path.is_relative_to(p) for p in archives)
-            or path.is_relative_to(ROOT / "experiments/campaigns")
+            or path.is_relative_to(ROOT / "obsolete/experiments/campaigns")
             and not path.is_relative_to(campaign)
             and not path.is_relative_to(
-                ROOT / "experiments/campaigns" / snippet_name
+                ROOT / "obsolete/experiments/campaigns" / snippet_name
             )
         ):
             denied = True

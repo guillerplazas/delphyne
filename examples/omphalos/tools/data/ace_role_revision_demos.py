@@ -32,7 +32,7 @@ from ace.role_revision import (
     reduction_input,
 )
 from ace.terminal_evidence import TerminalEvidence
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from prove_ace_role_revision import (
     JudgeBookEdit,
     ProposeBookEdits,

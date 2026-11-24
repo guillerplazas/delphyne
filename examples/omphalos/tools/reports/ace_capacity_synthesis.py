@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 from runtime.model_registry import price_tokens
 
 

@@ -43,7 +43,7 @@ Usage: part of `python -m tools.reports.experiment_proposal`; or
     python -m tools.analysis.savings --markdown out.md --json out.json
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT
 
 # pyright: strict
 
@@ -59,7 +59,7 @@ import tools.analysis.paired_evaluation as paired  # noqa: E402
 import tools.analysis.noise_floor as noise_floor  # noqa: E402
 import tools.analysis.stop_rule_replay as stop_rule_replay  # noqa: E402
 
-ECONOMICS = OMPHALOS_ROOT / "report/ace_independent_audit/final_economics.json"
+ECONOMICS = OBSOLETE_ROOT / "report/ace_independent_audit/final_economics.json"
 STAGES = ("validation", "train")
 COMBINED = "combined"
 """The stop-rule family read here: the best rule of each trace-derived

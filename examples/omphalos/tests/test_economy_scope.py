@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from experiments import ace_economy_validation as scoped
+from obsolete.experiments import ace_economy_validation as scoped
 
 
 @pytest.mark.parametrize("stage", ["test", "testX", "train", "trainX"])

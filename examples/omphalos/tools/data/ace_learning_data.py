@@ -27,7 +27,7 @@ from ace.learning_contracts import observe_local_progress, operation_tags
 from ace.role_contracts import TrainingEvent
 from ace.role_revision import NoveltyVerdict
 from ace.rocq_snippets import SnippetReceipt
-from experiments import ace_learning_experiment as c
+from obsolete.experiments import ace_learning_experiment as c
 from prove_ace_role_revision import (
     JudgeBookEdit,
     ProposeBookEdits,

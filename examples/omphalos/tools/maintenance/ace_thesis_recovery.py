@@ -28,9 +28,9 @@ from delphyne.stdlib.models import LLMRequest, load_request_cache
 from delphyne.stdlib.tasks import run_command
 from pydantic import TypeAdapter
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_sanitized.control import Controls, sanitized_proof_policy
-from experiments.economy_refinement.recovery import (
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_sanitized.control import Controls, sanitized_proof_policy
+from obsolete.experiments.economy_refinement.recovery import (
     CheckpointGuard,
     CheckpointReached,
     receipt_record,
@@ -285,7 +285,7 @@ def reconcile() -> None:
     verify_originals()
     if not c.read("operations/round1_checkpoints.json")["passed"]:
         raise ValueError("Checkpoint evidence required")
-    from experiments.economy_refinement import recovery
+    from obsolete.experiments.economy_refinement import recovery
 
     paths = [
         Path(__file__),

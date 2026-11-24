@@ -21,7 +21,7 @@ import yaml
 from ace.role_contracts import ReflectedLesson, TrainingEvent
 from ace.rocq_snippets import context_for
 from ace.terminal_evidence import extract_terminal_evidence
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from prove_ace_roles import (
     WriteACEChoices,
     ReflectACEEvidence,
@@ -114,7 +114,7 @@ def build() -> None:
 
     terminal = extract_terminal_evidence(
         c.ROOT
-        / "experiments/output/ace_adaptation_x3-offline/configs/step33_generator_amc12_2000_p6",
+        / "obsolete/experiments/output/ace_adaptation_x3-offline/configs/step33_generator_amc12_2000_p6",
         "amc12_2000_p6",
     )
     source = context_for(

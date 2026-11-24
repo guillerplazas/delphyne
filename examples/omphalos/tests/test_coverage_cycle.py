@@ -21,7 +21,7 @@ import prove_grounded as pg
 import runtime.pytanque_utils as pt
 from runtime.paths import OMPHALOS_ROOT as ROOT
 from runtime.tool_budget import ToolLimits
-from experiments.coverage_cycle_experiment import context, BANK, partition
+from obsolete.experiments.coverage_cycle_experiment import context, BANK, partition
 import prove_coverage_cycle as cc
 
 DEMOS = "demos/coverage.demo.yaml"
@@ -305,10 +305,10 @@ def test_stall_exploration_reenters_main_with_valid_feedback() -> None:
 
 def test_protected_paths_and_manifest() -> None:
     from runtime.development_only import forbidden
-    from experiments.coverage_cycle_experiment import configs
+    from obsolete.experiments.coverage_cycle_experiment import configs
 
     assert forbidden("benchmarks/testX.txt")
-    assert forbidden("experiments/output/coverage_20260911/test/D/cache.yaml")
+    assert forbidden("obsolete/experiments/output/coverage_20260911/test/D/cache.yaml")
     assert not forbidden("benchmarks/trainX.txt")
     with pytest.raises(PermissionError):
         # Hook rejects before the OS opens anything; no protected data read.

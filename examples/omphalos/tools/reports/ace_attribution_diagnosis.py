@@ -5,7 +5,7 @@ and the two trainX playbook chains. It never changes a treatment or book.
 Both harnesses: python -m tools.reports.ace_attribution_diagnosis.
 """
 
-from experiments.ace import ace_attribution_experiment as c
+from obsolete.experiments.ace import ace_attribution_experiment as c
 from collections import Counter, defaultdict
 from dataclasses import asdict
 import json
@@ -405,8 +405,8 @@ def book_audit(
         "terra": c.ROOT / c.read("terra_book.json")["file"],
     }
     stores = {
-        "luna": c.ROOT / "experiments/playbooks/ace_adaptation_x3-offline",
-        "terra": c.ROOT / f"experiments/playbooks/ace_adaptation_{c.VARIANT}",
+        "luna": c.ROOT / "obsolete/experiments/playbooks/ace_adaptation_x3-offline",
+        "terra": c.ROOT / f"obsolete/experiments/playbooks/ace_adaptation_{c.VARIANT}",
     }
     report: dict[str, Any] = {}
     for label, path in books.items():
@@ -566,7 +566,7 @@ def training_evolution() -> dict[str, Any]:
     output: dict[str, Any] = {}
     for label, variant in (("luna", "x3-offline"), ("terra", c.VARIANT)):
         directory = (
-            c.ROOT / "experiments/playbooks" / f"ace_adaptation_{variant}"
+            c.ROOT / "obsolete/experiments/playbooks" / f"ace_adaptation_{variant}"
         )
         with (directory / "steps.csv").open() as f:
             rows = list(csv.DictReader(f))
@@ -611,7 +611,7 @@ def training_traces(evolution: dict[str, Any]) -> dict[str, Any]:
         for row in evolution[label]["steps"]:
             directory = (
                 c.ROOT
-                / "experiments/output"
+                / "obsolete/experiments/output"
                 / f"ace_adaptation_{variant}"
                 / "configs"
                 / f"step{int(row['step']):02d}_generator_{row['bench']}"

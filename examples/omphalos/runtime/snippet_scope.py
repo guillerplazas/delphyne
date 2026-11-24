@@ -21,9 +21,9 @@ def install() -> None:
     install_completion()
     if _installed:
         return
-    current = ROOT / "experiments/campaigns/ace_snippets_20260913"
-    output = ROOT / "experiments/output/ace_snippets_20260913"
-    prior = ROOT / "experiments/campaigns/resource_completion_20260913"
+    current = ROOT / "obsolete/experiments/campaigns/ace_snippets_20260913"
+    output = ROOT / "obsolete/experiments/output/ace_snippets_20260913"
+    prior = ROOT / "obsolete/experiments/campaigns/resource_completion_20260913"
 
     def audit(event: str, args: tuple[Any, ...]) -> None:
         if (
@@ -52,9 +52,9 @@ def install() -> None:
             "ledger.sqlite3-journal",
         }
         if (
-            path.is_relative_to(ROOT / "experiments/output")
+            path.is_relative_to(ROOT / "obsolete/experiments/output")
             and not path.is_relative_to(output)
-            or path.is_relative_to(ROOT / "experiments/campaigns")
+            or path.is_relative_to(ROOT / "obsolete/experiments/campaigns")
             and not path.is_relative_to(current)
             and not allowed_ledger
         ):

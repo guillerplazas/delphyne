@@ -33,7 +33,7 @@ Usage:
     python -m tools.analysis.rule_use --markdown out.md --json out.json
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT
 
 # pyright: strict
 
@@ -48,7 +48,7 @@ import tools.analysis.arm_names as arm_names  # noqa: E402
 import tools.analysis.stop_rule_replay as sr  # noqa: E402
 from tools.analysis.noise_floor import table  # noqa: E402
 
-BOOKS = OMPHALOS_ROOT / "experiments/campaigns/ace_independent_audit/books"
+BOOKS = OBSOLETE_ROOT / "experiments/campaigns/ace_independent_audit/books"
 BOOK = BOOKS / "O1_adaptive_frozen.json"
 BASELINE_BOOK = BOOKS / "B2_frozen.json"
 MARGIN = 3
@@ -199,7 +199,7 @@ def analyse(
         key = str(row.get("reading", "no distinctive signature"))
         readings[key] = readings.get(key, 0) + 1
     return dict(
-        book=str(book.relative_to(OMPHALOS_ROOT)),
+        book=str(book.relative_to(OBSOLETE_ROOT)),
         with_book=with_book[0].arm,
         without=without[0].arm,
         signatures=method,

@@ -16,7 +16,7 @@ from typing import Any
 from unittest.mock import patch
 
 
-import experiments.ace.ace_adaptation as ad  # noqa: E402
+import obsolete.experiments.ace.ace_adaptation as ad  # noqa: E402
 from prove_ace import Reflection  # noqa: E402
 
 ROOT = OMPHALOS_ROOT

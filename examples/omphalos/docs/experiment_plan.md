@@ -25,6 +25,9 @@ every parameter this file does not restate.
    strong model), and each idea that was already tested is routed by its
    old record to the regular pipeline, to the ACE comparison or to Ladon
    (section 6, *Ideas already tested*).
+7. Since 24 Nov: the experiments of July to October, their outputs and
+   their reports lie in `obsolete/` (`obsolete/README.md`). They are
+   evidence and planning figures, never a control.
 
 **Reading order for an agent.** Section 1 for the rules, section 6 for the
 experiment you were asked about, section 8 before launching anything.
@@ -48,7 +51,8 @@ experiment you were asked about, section 8 before launching anything.
 Each rule answers a mistake this project already made. The evidence is in
 `memory/omphalos-measurement-floor.md`,
 `report/experiment_proposal/noise_floor.md` and
-`memory/advisor-feedback-20261002.md`.
+`memory/advisor-feedback-20261002.md`. The runs these mistakes come from
+are in `obsolete/`.
 
 | Rule | Mistake it answers |
 |---|---|
@@ -572,7 +576,7 @@ against each part, not only the baseline.
 - Round 4 and its evidence: `report/experiment_proposal/` (`report.md`,
   `details.md`, generated tables).
 - Recorded attempts used for planning:
-  `report/ace_independent_audit/writing_brief_v2/cells.csv`.
+  `obsolete/report/ace_independent_audit/writing_brief_v2/cells.csv`.
 - Fresh runs: `experiments/fresh/` (`solver.py`, `panels.py`,
   `campaign.py`, `recheck.py`, `records.py`; the model table `models.py`;
   the registered campaigns `q0_qualification.py` and `e1_matrix.py`),

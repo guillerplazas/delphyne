@@ -110,7 +110,7 @@ def main() -> int:
     stats: list[CheckStats] = []
     solved: dict[str, bool] = {}
     for run in runs:
-        run_dir = _OMPHALOS_DIR / "experiments" / "output" / run
+        run_dir = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / run
         solved.update(_solved(run_dir))
         for c in sorted((run_dir / "configs").iterdir()):
             stats.extend(scan_config(c))

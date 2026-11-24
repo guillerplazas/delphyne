@@ -35,8 +35,8 @@ from tools.analysis.paired_evaluation import (
 from prove_change_control import ChangeEpisodeResult, RepairCheckpoint
 from prove_applicability import RepairResult
 
-CAMPAIGN = ROOT / "experiments/campaigns/change_control_20260910"
-OLD = ROOT / "experiments/campaigns/ace_applicability_20260909"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/change_control_20260910"
+OLD = ROOT / "obsolete/experiments/campaigns/ace_applicability_20260909"
 PANEL = (
     "amc12a_2002_p13-35",
     "amc12a_2003_p1-9",
@@ -86,7 +86,7 @@ def prepare() -> None:
             raise ValueError("not trainX")
         path = (
             ROOT
-            / "experiments/output/ace_polish_training/configs"
+            / "obsolete/experiments/output/ace_polish_training/configs"
             / row["source_cell"]
             / "cache.yaml"
         )
@@ -214,9 +214,9 @@ def seal() -> None:
             "delphyne.yaml",
             "Makefile",
             "benchmarks/trainX.txt",
-            "experiments/ace/change_control_experiment.py",
-            "experiments/ace/ace_bounded_experiment.py",
-            "experiments/playbooks/ace_x3_offline.yaml",
+            "obsolete/experiments/ace/change_control_experiment.py",
+            "obsolete/experiments/ace/ace_bounded_experiment.py",
+            "obsolete/experiments/playbooks/ace_x3_offline.yaml",
             "tools/reports/change_control_report.py",
             "tools/reports/ace_applicability_report.py",
             "tools/reports/grounded_report.py",
@@ -355,7 +355,7 @@ def holm(values: list[float]) -> list[float]:
 
 
 def report(stage: str) -> None:
-    from experiments.ace.change_control_experiment import configs, name
+    from obsolete.experiments.ace.change_control_experiment import configs, name
 
     if (CAMPAIGN / f"report_{stage}.json").exists():
         raise ValueError("report already frozen")
@@ -372,7 +372,7 @@ def report(stage: str) -> None:
     for config in configs(stage):
         cell = name(config, None)
         directory = (
-            ROOT / f"experiments/output/change_control_{stage}/configs" / cell
+            ROOT / f"obsolete/experiments/output/change_control_{stage}/configs" / cell
         )
         result, repair = result_of(directory)
         charges = [r for r in receipts if r["cell"] == cell]

@@ -13,7 +13,7 @@ import numpy as np
 
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
-    campaign = root / "experiments/campaigns/ace_capacity_20260912"
+    campaign = root / "obsolete/experiments/campaigns/ace_capacity_20260912"
     cross = json.loads((campaign / "crossover_report.json").read_text())
     mech = json.loads((campaign / "mechanism_report_v2.json").read_text())
     models = ("gpt-5.6-luna", "gpt-5.6-terra")

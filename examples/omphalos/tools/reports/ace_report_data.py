@@ -1,5 +1,5 @@
 """
-Regenerate the data blocks embedded in `report/ace_report.html`.
+Regenerate the data blocks embedded in `obsolete/report/ace_report.html`.
 
 Mirrors `tools/reports/report_chart_data.py`, including its central rule: only
 the `const NAME = ...;` lines inside the report's script are replaced,
@@ -7,8 +7,8 @@ so prose and styling survive a regeneration untouched, and a run that
 finds nothing to change is a check that the figures on the page still
 match the data behind them.
 
-One generator feeds one live report. `report/meeting_report.html`
-belongs to `report_chart_data.py`, and `report/cost_report.html` is a
+One generator feeds one live report. `obsolete/report/meeting_report.html`
+belongs to `report_chart_data.py`, and `obsolete/report/cost_report.html` is a
 frozen 2026-08-12 snapshot that is never regenerated.
 
 Usage:
@@ -37,19 +37,19 @@ from runtime.model_registry import pricing_for  # noqa: E402
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-REPORT = _OMPHALOS_DIR / "report" / "ace_report.html"
+REPORT = _OMPHALOS_DIR / "obsolete" / "report" / "ace_report.html"
 
 MODEL = "gpt-5.6-luna"
 CANONICAL = {"reasoning_effort": "medium", "toolset": "core"}
 
 ARMS = {
     "validation": (
-        "experiments/output/luna_validation_agentic",
-        "experiments/output/ace_validation_agentic",
+        "obsolete/experiments/output/luna_validation_agentic",
+        "obsolete/experiments/output/ace_validation_agentic",
     ),
     "test": (
-        "experiments/output/luna_test_agentic",
-        "experiments/output/ace_test_agentic",
+        "obsolete/experiments/output/luna_test_agentic",
+        "obsolete/experiments/output/ace_test_agentic",
     ),
 }
 
@@ -231,7 +231,7 @@ def build_adapt() -> dict[str, Any]:
     consulted for the per-step merge counters it alone records.
     """
     out: dict[str, Any] = {}
-    root = _OMPHALOS_DIR / "experiments" / "playbooks"
+    root = _OMPHALOS_DIR / "obsolete" / "experiments" / "playbooks"
     for steps_dir in sorted(root.glob("ace_adaptation*")):
         if not steps_dir.is_dir():
             continue
@@ -275,7 +275,7 @@ def build_adapt() -> dict[str, Any]:
 
 def build_defs() -> dict[str, Any]:
     """The definitions-visible arm against its paid control cells."""
-    run = _OMPHALOS_DIR / "experiments" / "output" / "defs_agentic"
+    run = _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / "defs_agentic"
     if not (run / "results_summary.csv").exists():
         return {}
     defs = _cells(run, False)
@@ -324,7 +324,7 @@ def rewrite(report: Path, blocks: dict[str, Any]) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Regenerate the JSON blocks in report/ace_report.html from "
+            "Regenerate the JSON blocks in obsolete/report/ace_report.html from "
             "the recorded runs. Offline; makes no API calls."
         )
     )

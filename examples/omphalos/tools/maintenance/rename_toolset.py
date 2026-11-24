@@ -33,7 +33,7 @@ from pathlib import Path
 OLD = "lean"
 NEW = "core"
 
-ROOTS = (Path("experiments/output"), Path("experiments/previous"))
+ROOTS = (Path("obsolete/experiments/output"), Path("obsolete/experiments/previous"))
 
 # `lean` as a whole word: the CSV column value, the `toolset:` YAML
 # field, and prose in NOTES/report files. Never matches "cleanly".

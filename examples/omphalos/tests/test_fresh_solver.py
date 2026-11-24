@@ -22,7 +22,7 @@ from delphyne.stdlib.models import LLMOutput
 
 import runtime.pytanque_utils as pt
 import runtime.skills as sk
-from experiments.ace_independent_audit.solver import AuditPlainProof
+from obsolete.experiments.ace_independent_audit.solver import AuditPlainProof
 from experiments.fresh import solver as fs
 from prove_ace import ProposeProofScriptACE
 from runtime import proof_blocks as pb
@@ -119,9 +119,15 @@ def _run(
 #####
 
 
+RECORDED_TEMPLATES = "obsolete/experiments/ace_independent_audit/templates"
+"""Where the recorded baseline's templates lie. The fresh solver does not
+read them: only this comparison does."""
+
+
 def _render(query: Any, kind: str, **extra: Any) -> str:
     templates = TemplatesManager(
-        [OMPHALOS_ROOT / d for d in fs.PROMPT_DIRS], DataManager([])
+        [OMPHALOS_ROOT / d for d in (*fs.PROMPT_DIRS, RECORDED_TEMPLATES)],
+        DataManager([]),
     )
     return templates.prompt(
         query_name=query.query_name(),

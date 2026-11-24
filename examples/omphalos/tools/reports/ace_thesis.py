@@ -13,10 +13,10 @@ import math
 from pathlib import Path
 from typing import Any
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_thesis.artifact import fingerprint
-from experiments.ace_thesis.design import families
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis.artifact import fingerprint
+from obsolete.experiments.ace_thesis.design import families
+from obsolete.experiments.ace_sanitized.scope import partition
 from runtime.model_registry import price_tokens
 from tools.analysis.paired_evaluation import (
     Observation,

@@ -39,7 +39,7 @@ from delphyne.utils.yaml import dump_yaml  # noqa: E402
 ROOT = OMPHALOS_ROOT
 
 Entry = tuple[str, dict[str, Any], str]
-DEST = ROOT / "experiments/campaigns/ace_review_20260908"
+DEST = ROOT / "obsolete/experiments/campaigns/ace_review_20260908"
 
 
 def replay(entries: list[Entry]) -> dict[str, Any]:
@@ -70,7 +70,7 @@ def main() -> None:
     entries: list[Entry] = []
     sources: list[str] = []
     for directory in sorted(
-        (ROOT / "experiments/output/x_train_agentic/configs").iterdir()
+        (ROOT / "obsolete/experiments/output/x_train_agentic/configs").iterdir()
     ):
         if not (directory / "cache.yaml").exists():
             continue

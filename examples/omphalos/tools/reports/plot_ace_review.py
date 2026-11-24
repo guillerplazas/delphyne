@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import MultipleLocator  # noqa: E402
 
-CAMPAIGN = OMPHALOS_ROOT / "experiments/campaigns/ace_review_20260908"
+CAMPAIGN = OMPHALOS_ROOT / "obsolete/experiments/campaigns/ace_review_20260908"
 
 
 def main() -> None:

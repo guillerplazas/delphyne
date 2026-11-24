@@ -49,7 +49,7 @@ Usage (both harnesses):
         --lean-project ~/amc_lean
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT, OMPHALOS_ROOT
 
 # pyright: strict
 
@@ -197,7 +197,7 @@ def occurrences_of_cache(cache: Path) -> list[tuple[str, str]]:
 
 
 def _scan(row: Mapping[str, str]) -> tuple[list[tuple[str, str]], int]:
-    return read_cache(OMPHALOS_ROOT / row["raw_directory"] / "cache.yaml")
+    return read_cache(OBSOLETE_ROOT / row["raw_directory"] / "cache.yaml")
 
 
 Panel = dict[str, dict[str, dict[str, int]]]

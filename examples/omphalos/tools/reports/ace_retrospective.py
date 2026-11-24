@@ -33,7 +33,7 @@ install()
 from runtime.model_registry import price_tokens  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "report/ace_retrospective"
+OUT = ROOT / "obsolete/report/ace_retrospective"
 SNAPSHOT_DATE = date(2026, 9, 12)
 Row = dict[str, Any]
 SOURCES: dict[str, Row] = {}
@@ -96,14 +96,14 @@ def allowed(path: str) -> Path:
     lower = rel.lower()
     if "testx" in lower or "ace_challenge" in lower:
         raise PermissionError(f"Closed source: {rel}")
-    if rel.startswith("experiments/campaigns/"):
+    if rel.startswith("obsolete/experiments/campaigns/"):
         parts = rel.split("/")
         if parts[2] not in CAMPAIGNS and rel not in {
-            "experiments/campaigns/coverage_20260911/training_report.json",
-            "experiments/campaigns/coverage_20260911/validation_report.json",
+            "obsolete/experiments/campaigns/coverage_20260911/training_report.json",
+            "obsolete/experiments/campaigns/coverage_20260911/validation_report.json",
         }:
             raise PermissionError(f"Unregistered campaign source: {rel}")
-    elif rel.startswith("experiments/output/"):
+    elif rel.startswith("obsolete/experiments/output/"):
         if rel.split("/")[2] not in ARCHIVES:
             raise PermissionError(f"Unregistered archive: {rel}")
     elif rel not in {
@@ -132,7 +132,7 @@ def read_json(path: str) -> Any:
 
 
 def campaign(name: str, file: str = "final_report.json") -> Any:
-    return read_json(f"experiments/campaigns/{name}/{file}")
+    return read_json(f"obsolete/experiments/campaigns/{name}/{file}")
 
 
 def write_json(name: str, data: Any) -> None:
@@ -196,7 +196,7 @@ def archive_rows() -> list[Row]:
         )
     rows: list[Row] = []
     for run in ARCHIVES:
-        meta = allowed(f"experiments/output/{run}/experiment.yaml")
+        meta = allowed(f"obsolete/experiments/output/{run}/experiment.yaml")
         if not meta.exists():
             continue
         state: Any = yaml.safe_load(record_source(meta, "archive manifest"))
@@ -217,7 +217,7 @@ def archive_rows() -> list[Row]:
                 and theorem not in dev_names
             ):
                 raise PermissionError(f"Nondevelopment cell in {run}")
-            source = f"experiments/output/{run}/configs/{name}/result.yaml"
+            source = f"obsolete/experiments/output/{run}/configs/{name}/result.yaml"
             result = allowed(source)
             status = item.get("status", "todo")
             base: Row = dict(
@@ -406,7 +406,7 @@ def extract_tables() -> dict[str, list[Row]]:
     seen_receipts: set[str] = set()
     for name in CAMPAIGNS:
         files = sorted(
-            (ROOT / "experiments/campaigns" / name).glob("receipts*.csv")
+            (ROOT / "obsolete/experiments/campaigns" / name).glob("receipts*.csv")
         )
         if not files:
             continue
@@ -470,7 +470,7 @@ def extract_tables() -> dict[str, list[Row]]:
                     cells=compare["cells"],
                     solves=compare[f"solved_{side}"],
                     cost=compare[f"cost_{side}"],
-                    source=f"experiments/campaigns/{camp}/final_report.json",
+                    source=f"obsolete/experiments/campaigns/{camp}/final_report.json",
                 )
             )
     tables["local_applicability"] = [
@@ -1119,7 +1119,7 @@ def documentation_inventory() -> list[Row]:
     for folder in (
         "ace",
         "runtime",
-        "experiments/ace",
+        "obsolete/experiments/ace",
         "prompts/ace",
         "tools/reports",
         "tools/analysis",
@@ -1129,7 +1129,7 @@ def documentation_inventory() -> list[Row]:
             for p in (ROOT / folder).rglob("*")
             if p.is_file() and p.suffix in {".py", ".jinja"}
         )
-    for camp in (ROOT / "experiments/campaigns").iterdir():
+    for camp in (ROOT / "obsolete/experiments/campaigns").iterdir():
         candidates.update(camp.glob("*.md"))
     excluded_mixed = {
         "PROGRESS.md",
@@ -1167,8 +1167,8 @@ def documentation_inventory() -> list[Row]:
         if (
             rel in excluded_mixed
             or rel.startswith("report/")
-            or rel.startswith("experiments/campaigns/ace_review_")
-            or rel.startswith("experiments/campaigns/coverage_20260911/")
+            or rel.startswith("obsolete/experiments/campaigns/ace_review_")
+            or rel.startswith("obsolete/experiments/campaigns/coverage_20260911/")
             or "test_experiment" in rel
             or "testX" in rel
         ):
@@ -1216,7 +1216,7 @@ def documentation_inventory() -> list[Row]:
         elif (
             path in linked
             or rel.startswith(
-                tuple(f"experiments/campaigns/{c}/" for c in CAMPAIGNS)
+                tuple(f"obsolete/experiments/campaigns/{c}/" for c in CAMPAIGNS)
             )
             or rel
             in {

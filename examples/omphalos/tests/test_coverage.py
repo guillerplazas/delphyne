@@ -1,7 +1,7 @@
 """Coverage mechanisms: offline streams and prompt isolation.
 
 Runs inside the testX-free `make test` under the development-only guard,
-so it never imports `experiments.coverage_experiment` (which eagerly
+so it never imports `obsolete.experiments.coverage_experiment` (which eagerly
 loads every X partition). The live demonstration check, which reads the
 mixed-scope 2026-09-11 coverage bank, lives in `test_coverage_final.py`.
 """
@@ -45,7 +45,7 @@ def original() -> ag.Checked:
 
 
 def context() -> dp.ExecutionContext:
-    """`experiments.coverage_experiment.context()` for the plain arm."""
+    """`obsolete.experiments.coverage_experiment.context()` for the plain arm."""
     ctx = dp.workspace_execution_context(ROOT)
     return replace(ctx, modules=(*ctx.modules, "prove_coverage"))
 

@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "report/ace_retrospective"
+OUT = ROOT / "obsolete/report/ace_retrospective"
 BUILD = OUT / ".build/meeting"
 FIGURES = OUT / "meeting_figures"
 NAVY = "173247"

@@ -10,7 +10,7 @@ from datetime import date
 import json
 from typing import Any
 
-from experiments import ace_economy_validation as c
+from obsolete.experiments import ace_economy_validation as c
 from runtime.model_registry import price_tokens
 from tools.reports.ace_economy_results import candidate_interest, paired
 

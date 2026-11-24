@@ -61,8 +61,8 @@ class ACEAgenticConfig(mf.ResponsesAgenticConfig):
     The canonical agentic configuration plus a frozen playbook.
 
     `playbook_file` is a path relative to the omphalos root (kept
-    under `experiments/playbooks/`, which — unlike
-    `experiments/output/` — survives `make clean-experiments`).
+    under `obsolete/experiments/playbooks/`, which — unlike
+    `obsolete/experiments/output/` — survives `make clean-experiments`).
     `playbook_sha256` pins the exact content: it is part of the config
     identity, so a re-adapted playbook can never silently reuse the
     frozen runs of an older one, and `instantiate` asserts the file

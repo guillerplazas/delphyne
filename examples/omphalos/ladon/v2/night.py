@@ -13,7 +13,7 @@ from pathlib import Path
 import time
 from typing import Any, cast
 
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_sanitized.scope import partition
 from runtime.paths import OMPHALOS_ROOT
 
 from .actions import provider_payload

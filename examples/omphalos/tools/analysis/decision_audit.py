@@ -309,15 +309,15 @@ class Decision:
 
 
 def _toolsets(run: str, toolset: str, label: str) -> Arm:
-    return Arm(label, f"experiments/previous/{run}", {"toolset": toolset})
+    return Arm(label, f"obsolete/experiments/previous/{run}", {"toolset": toolset})
 
 
 def _prev(run: str, label: str) -> Arm:
-    return Arm(label, f"experiments/previous/{run}")
+    return Arm(label, f"obsolete/experiments/previous/{run}")
 
 
 def _out(run: str, label: str, **select: str) -> Arm:
-    return Arm(label, f"experiments/output/{run}", select)
+    return Arm(label, f"obsolete/experiments/output/{run}", select)
 
 
 TERRA = {"model_name": "gpt-5.6-terra"}
@@ -678,7 +678,7 @@ DECISIONS: Sequence[Decision] = (
             "from this table: it ran only the 5 problems whose prompt "
             "was missing a declaration, so every partition-level ratio "
             "here would misdescribe it. It is reported in PROGRESS.md "
-            "and report/ace_report.html as a named-cell count "
+            "and obsolete/report/ace_report.html as a named-cell count "
             "(+1 of 8, 0 lost)."
         ),
     ),

@@ -8,9 +8,9 @@ from delphyne.stdlib.models import CachedRequest, LLMRequest
 from pydantic import TypeAdapter
 import pytest
 
-from experiments import ace_economy_refinement_experiment as c
-from experiments.economy_refinement import recovery as r
-from experiments.economy_refinement import state
+from obsolete.experiments import ace_economy_refinement_experiment as c
+from obsolete.experiments.economy_refinement import recovery as r
+from obsolete.experiments.economy_refinement import state
 from runtime.campaign_budget import Ledger
 from runtime.replay_admission import fingerprint
 

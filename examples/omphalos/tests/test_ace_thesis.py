@@ -16,21 +16,21 @@ from delphyne.utils.typing import pydantic_load
 import delphyne as dp
 import yaml
 
-from experiments.ace_thesis import campaign as c
-from experiments.ace_thesis.artifact import ContextArtifact, Example
-from experiments.ace_thesis.design import (
+from obsolete.experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis.artifact import ContextArtifact, Example
+from obsolete.experiments.ace_thesis.design import (
     schedule,
     select,
     training_panel,
     families,
 )
-from experiments.ace_thesis.verify_results import compilation_source
+from obsolete.experiments.ace_thesis.verify_results import compilation_source
 from ace.ace_playbook import Playbook, Bullet
 from ace.ace_grounded import Checked
 from ace.rocq_snippets import SnippetContext, SnippetReceipt
 from runtime.pytanque_utils import Feedback
 from runtime.campaign_budget import CampaignResponsesModel
-from experiments.ace_sanitized.scope import partition
+from obsolete.experiments.ace_sanitized.scope import partition
 from prove_grounded import ProposeProofScriptGrounded
 from runtime.pytanque_utils import parse_problem
 
@@ -194,7 +194,7 @@ def test_new_execution_context_replays_ordinary_and_matched_controls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     folder = (
-        c.ROOT / "experiments/output/ace_sanitized_20260917/validation/configs"
+        c.ROOT / "obsolete/experiments/output/ace_sanitized_20260917/validation/configs"
     )
     cell = next(
         folder.glob(f"validation__{arm}__proof__mathd_numbertheory_33__seed0")

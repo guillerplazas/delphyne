@@ -40,7 +40,7 @@ from ace.role_revision import (
     validate_plan,
 )
 from ace.rocq_snippets import check_snippet
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from prove_ace_role_revision import (
     JudgeBookEdit,
     ProposeBookEdits,

@@ -15,7 +15,7 @@ choice:
 - `EmbeddingDeduper` — cosine similarity of `text-embedding-3-small`
   vectors through the stdlib `EmbeddingModel` + `EmbeddingsCache`, i.e.
   the paper's mechanism. The cache file lives next to the playbooks
-  (not under `experiments/output/`, which `make clean-experiments`
+  (not under `obsolete/experiments/output/`, which `make clean-experiments`
   deletes), and `replay` runs it in `"replay"` cache mode so a
   re-derivation that would need a new embedding fails loudly instead
   of silently changing a playbook.

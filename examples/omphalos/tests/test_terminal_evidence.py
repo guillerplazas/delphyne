@@ -22,7 +22,7 @@ from ace.ace_playbook import AddOp
 from ace.ace_verified_snippets import SnippetBinding, SnippetWitness
 import ace.terminal_evidence as te
 from experiments.common.ace_pools import POOLS
-from experiments.resource_completion_experiment import ROOT, context
+from obsolete.experiments.resource_completion_experiment import ROOT, context
 from prove_ace import Reflection, ReflectOnTrajectory
 from prove_evidence import (
     BoundCurationDelta,
@@ -42,7 +42,7 @@ from runtime.tool_budget import ToolLimits
 def receipt() -> te.TerminalEvidence:
     return te.extract_terminal_evidence(
         ROOT
-        / "experiments/output/ace_adaptation_x3-offline/configs/step33_generator_amc12_2000_p6",
+        / "obsolete/experiments/output/ace_adaptation_x3-offline/configs/step33_generator_amc12_2000_p6",
         "amc12_2000_p6",
     )
 
@@ -140,7 +140,7 @@ def test_receipt_rejects_unbound_success(
 
 
 def test_adaptation_config_pins_receipt_without_changing_legacy() -> None:
-    from experiments.ace import ace_adaptation as adaptation
+    from obsolete.experiments.ace import ace_adaptation as adaptation
 
     r = receipt()
     trajectory = adaptation.extract_trajectory(
@@ -186,7 +186,7 @@ def test_adaptation_config_pins_receipt_without_changing_legacy() -> None:
 
 
 def test_curator_and_reducer_execute_provenance_gate() -> None:
-    path = ROOT / "experiments/campaigns/ace_capacity_20260912"
+    path = ROOT / "obsolete/experiments/campaigns/ace_capacity_20260912"
     w = SnippetWitness(
         **json.loads((path / "snippet_witness.json").read_text())
     )

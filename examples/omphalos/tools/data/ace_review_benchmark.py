@@ -50,7 +50,7 @@ def build() -> dict[str, Any]:
     }
     used: set[str] = set(mf._DEMO_PROBLEMS)  # pyright: ignore[reportPrivateUsage]
     provenance: dict[str, str] = {}
-    for root in ("experiments/output", "experiments/previous"):
+    for root in ("obsolete/experiments/output", "obsolete/experiments/previous"):
         for state in sorted((ROOT / root).glob("*/experiment.yaml")):
             raw: Any = yaml.load(state.read_text(), Loader=yaml.CSafeLoader)
             states = cast(dict[str, Any], raw if raw is not None else {})

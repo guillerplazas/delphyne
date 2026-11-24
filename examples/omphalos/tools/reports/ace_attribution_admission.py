@@ -10,7 +10,7 @@ An excess over remaining money proves that request cannot be admitted.
 Failure to prove an excess does not establish that it could be admitted.
 """
 
-from experiments.ace import ace_attribution_experiment as c
+from obsolete.experiments.ace import ace_attribution_experiment as c
 from contextlib import redirect_stdout
 from dataclasses import replace
 import io

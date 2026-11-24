@@ -18,7 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis import campaign as c
 from tools.reports.ace_thesis_retrospective import report_directory
 
 LABELS = {

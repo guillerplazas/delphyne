@@ -30,7 +30,7 @@ from ace.role_revision import (
     WriterProduct,
 )
 from ace.terminal_evidence import TerminalEvidence
-from experiments import ace_revision_experiment as c
+from obsolete.experiments import ace_revision_experiment as c
 from prove_ace_role_revision import (
     JudgeBookEdit,
     ProposeBookEdits,
@@ -316,7 +316,7 @@ def test_proof_pause_adapter_preserves_flagship_request(
 def test_closed_and_interrupted_data_are_inaccessible() -> None:
     for path in (
         c.ROOT / "benchmarks/testX.txt",
-        c.ROOT / "experiments/output/ace_roles_20260913/validation/anything",
+        c.ROOT / "obsolete/experiments/output/ace_roles_20260913/validation/anything",
         c.PRIOR / "reports/160.json",
     ):
         with pytest.raises(PermissionError):

@@ -141,7 +141,7 @@ def test_store_is_content_addressed() -> None:
 
 
 def test_plan_and_shuffle() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     order = list(ad.POOLS["train"])
     assert ad.order_for_epoch(order, 0, None) == order
@@ -171,7 +171,7 @@ def test_plan_and_shuffle() -> None:
 
 
 def test_variant_table_invariants() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     legacy = ad.VARIANTS["train"]
     assert legacy.render_version == 1 and legacy.dedup == "lexical"
@@ -189,7 +189,7 @@ def test_variant_table_invariants() -> None:
 
 
 def test_v3_variant_invariants() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     for name, v in ad.VARIANTS.items():
         if not name.startswith("x3-"):
@@ -224,7 +224,7 @@ def test_section_whitelist() -> None:
 
 def test_step_config_identity_is_backward_compatible() -> None:
     """Defaulted fields must not enter a legacy config's identity."""
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
     from delphyne.stdlib.experiments.experiment_launcher import (
         _config_unique_repr,  # pyright: ignore[reportPrivateUsage]
     )
@@ -266,7 +266,7 @@ def test_cited_bullet_ids_assistant_only() -> None:
     """Ids in the system prompt, feedback and tool results never count."""
     import yaml
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     entry: dict[str, Any] = {
         "input": {
@@ -355,7 +355,7 @@ def test_render_cited_subset_and_empty() -> None:
 def test_x4_is_a_minimal_pair_of_x3() -> None:
     from dataclasses import asdict
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     a = asdict(ad.VARIANTS["x3-offline"])
     b = asdict(ad.VARIANTS["x4-offline"])
@@ -372,7 +372,7 @@ def test_x3_strong_is_a_minimal_pair_of_x3() -> None:
     the cap that keeps terra's calls from being truncated."""
     from dataclasses import asdict
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     a = asdict(ad.VARIANTS["x3-offline"])
     b = asdict(ad.VARIANTS["x3-strong"])
@@ -395,7 +395,7 @@ def test_x3_strong_is_a_minimal_pair_of_x3() -> None:
 
 
 def test_role_effort_and_cap_reach_the_step_config() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     v = ad.VARIANTS["x3-strong"]
     s = ad.StepPlan(0, 0, 0, next(iter(ad.POOLS[v.pool])), 0)
@@ -424,7 +424,7 @@ def test_x5_bundle_is_exactly_the_declared_knobs() -> None:
     """x5-offline is x3-offline plus the v5 mechanisms and nothing else."""
     from dataclasses import asdict
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     a = asdict(ad.VARIANTS["x3-offline"])
     b = asdict(ad.VARIANTS["x5-offline"])
@@ -452,11 +452,11 @@ def test_x5_bundle_is_exactly_the_declared_knobs() -> None:
 def test_recorded_curator_delta_still_parses() -> None:
     """`AddOp.references` is defaulted: a v3 curator's cached YAML
     (no `references` key) must still load."""
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     recorded = (
         OMPHALOS_ROOT
-        / "experiments/output/ace_adaptation_x3-offline/configs"
+        / "obsolete/experiments/output/ace_adaptation_x3-offline/configs"
         / "step35_curator_amc12b_2003_p17"
     )
     if not recorded.exists():
@@ -472,7 +472,7 @@ def test_recorded_curator_delta_still_parses() -> None:
 
 
 def test_grounding_gate() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
     from prove_ace import GroundingResult
 
     a = AddOp(
@@ -508,7 +508,7 @@ def test_grounding_gate() -> None:
 
 
 def test_attribute_and_provenance() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     ops = [
         AddOp(type="ADD", section="lemmas", content="one", references=["x"]),
@@ -538,7 +538,7 @@ def test_attribute_and_provenance() -> None:
 
 
 def test_grounder_and_auditor_configs() -> None:
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     v = ad.VARIANTS["x5-offline"]
     s = ad.StepPlan(4, 0, 4, "mathd_algebra_28", 1)
@@ -578,7 +578,7 @@ def test_role_runner_evicts_stale_same_name_cells() -> None:
     params must not reuse the old directory (HINTS #65)."""
     import yaml
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
     from delphyne.utils.typing import pydantic_dump
 
     def cfg(upstream: str) -> ad.ACEAdaptStepConfig:
@@ -626,7 +626,7 @@ def test_role_runner_evicts_stale_same_name_cells() -> None:
 def test_reflector_scope_is_not_in_default_identity() -> None:
     from delphyne.utils.typing import pydantic_dump
 
-    import experiments.ace.ace_adaptation as ad
+    import obsolete.experiments.ace.ace_adaptation as ad
 
     cfg = ad.ACEAdaptStepConfig(
         role="reflector",

@@ -2,7 +2,7 @@
 
 These repair the observed training-only drafts, not deployment responses.
 Every result must pass the ordinary Rocq checker before example admission.
-Both harnesses use build-demos in experiments.coverage_experiment. No API.
+Both harnesses use build-demos in obsolete.experiments.coverage_experiment. No API.
 """
 
 import runtime.pytanque_utils as pt

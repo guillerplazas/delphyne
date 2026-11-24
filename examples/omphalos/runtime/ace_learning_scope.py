@@ -64,14 +64,14 @@ def install() -> None:
             denied |= (
                 path.name not in ("trainX.txt", "validationX.txt") or writing
             )
-        for folder in ("experiments/campaigns", "experiments/output"):
+        for folder in ("obsolete/experiments/campaigns", "obsolete/experiments/output"):
             if path.is_relative_to(ROOT / folder):
                 denied |= not (
                     path.is_relative_to(ROOT / folder / NAME)
                     or not writing
                     and path.is_relative_to(ROOT / folder / PRIOR)
                 )
-        if path.is_relative_to(ROOT / "experiments/previous"):
+        if path.is_relative_to(ROOT / "obsolete/experiments/previous"):
             denied = True
         if denied:
             raise PermissionError(

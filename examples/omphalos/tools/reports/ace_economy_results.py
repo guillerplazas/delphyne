@@ -2,7 +2,7 @@
 
 Report generation is offline, never triggers paid runs, and does not inspect
 test outcomes before the arm selection has been frozen. Both harnesses use
-python -m experiments.ace_economy_experiment report (or select/replay).
+python -m obsolete.experiments.ace_economy_experiment report (or select/replay).
 """
 
 from collections import Counter, defaultdict
@@ -20,7 +20,7 @@ import numpy as np
 from delphyne.stdlib.commands.run_strategy import run_strategy
 from delphyne.stdlib.tasks import run_command
 
-from experiments import ace_economy_experiment as c
+from obsolete.experiments import ace_economy_experiment as c
 from runtime.campaign_budget import CampaignResponsesModel
 from runtime.model_registry import price_tokens
 from tools.analysis.paired_evaluation import (

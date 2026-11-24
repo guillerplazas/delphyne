@@ -50,7 +50,7 @@ Usage (both harnesses):
     python -m tools.reports.experiment_proposal --check   # verify it
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT, OMPHALOS_ROOT
 
 # pyright: strict
 
@@ -75,9 +75,9 @@ import tools.analysis.stop_rule_replay as stop_rule_replay  # noqa: E402
 import tools.analysis.trace_facts as trace_facts  # noqa: E402
 
 OUT = OMPHALOS_ROOT / "report/experiment_proposal"
-AUDIT = OMPHALOS_ROOT / "report/ace_independent_audit"
+AUDIT = OBSOLETE_ROOT / "report/ace_independent_audit"
 BOOK = (
-    OMPHALOS_ROOT
+    OBSOLETE_ROOT
     / "experiments/campaigns/ace_independent_audit/books"
     / "O1_adaptive_frozen.json"
 )

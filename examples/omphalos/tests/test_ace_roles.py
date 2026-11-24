@@ -31,7 +31,7 @@ from ace.role_contracts import (
     resolve,
 )
 from ace.rocq_snippets import check_snippet
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from prove_ace_roles import (
     WriteACEChoices,
     ReflectACEEvidence,
@@ -286,7 +286,7 @@ def test_campaign_counts_and_boundary_rejections() -> None:
     for path in (
         c.ROOT / "memory/MEMORY.md",
         c.ROOT / "benchmarks/testX.txt",
-        c.ROOT / "experiments/campaigns/ace_review_20260908/README.md",
+        c.ROOT / "obsolete/experiments/campaigns/ace_review_20260908/README.md",
     ):
         with pytest.raises(PermissionError):
             path.read_text()

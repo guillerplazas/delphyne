@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 
 
 SOURCE_FILES = (
@@ -21,7 +21,7 @@ SOURCE_FILES = (
     "ace/ace_verified_snippets.py",
     "prove_grounded.py",
     "prove_capacity.py",
-    "experiments/ace/ace_capacity_experiment.py",
+    "obsolete/experiments/ace/ace_capacity_experiment.py",
     "tests/test_ace_capacity.py",
     "tools/reports/ace_capacity_preflight.py",
     "tools/reports/ace_capacity_report.py",

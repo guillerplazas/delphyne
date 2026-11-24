@@ -26,7 +26,7 @@ import yaml
 
 from ace.ace_playbook import Playbook, merge
 from ace.rocq_snippets import SnippetReceipt, check_snippet
-from experiments import ace_roles_experiment as c
+from obsolete.experiments import ace_roles_experiment as c
 from tools.analysis.paired_evaluation import (
     Observation,
     compare,

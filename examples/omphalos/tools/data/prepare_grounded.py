@@ -20,7 +20,7 @@ import runtime.pytanque_utils as pt  # noqa: E402
 
 ROOT = OMPHALOS_ROOT
 
-CAMPAIGN = ROOT / "experiments/campaigns/ace_bounded_20260908"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_bounded_20260908"
 
 
 def candidates() -> list[ag.TrainingTransition]:
@@ -29,7 +29,7 @@ def candidates() -> list[ag.TrainingTransition]:
         for s in (ROOT / "benchmarks/trainX.txt").read_text().splitlines()
         if s.strip() and not s.startswith("#")
     }
-    run = ROOT / "experiments/output/ace_review_calibration"
+    run = ROOT / "obsolete/experiments/output/ace_review_calibration"
     manifest: Any = yaml.load(
         (run / "experiment.yaml").read_text(), Loader=yaml.CSafeLoader
     )

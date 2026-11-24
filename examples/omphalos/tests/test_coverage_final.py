@@ -1,6 +1,6 @@
 """Live coverage demonstrations: part of `make test-final` only.
 
-`experiments.coverage_experiment` eagerly loads every X partition,
+`obsolete.experiments.coverage_experiment` eagerly loads every X partition,
 testX included, and the 2026-09-11 demonstration bank is a mixed-scope
 artifact. Both stay closed until Guille opens testX for the final
 experiments, so this check never runs in the routine `make test`.
@@ -14,7 +14,7 @@ import pytest
 import prove_coverage as pc
 import prove_grounded as pg
 from runtime.paths import OMPHALOS_ROOT as ROOT
-from experiments.coverage_experiment import context, DEMOS, BANK
+from obsolete.experiments.coverage_experiment import context, DEMOS, BANK
 
 
 def test_live_demo_navigation_and_family_exclusion() -> None:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from experiments.ace_thesis.verify_results import (
+from obsolete.experiments.ace_thesis.verify_results import (
     compilation_source as sealed_source,
 )
 from tools.maintenance.ace_thesis_kernel import compilation_source

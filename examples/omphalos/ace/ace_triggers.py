@@ -33,7 +33,7 @@ A trigger is a small, deterministic matcher per bullet:
   get a hint.
 
 Triggers are written once per frozen playbook by an LLM
-(`prove_ace.AssignTriggers`, `experiments/ace/ace_triggers_experiment.py`),
+(`prove_ace.AssignTriggers`, `obsolete/experiments/ace/ace_triggers_experiment.py`),
 validated against the recorded trainX verdicts (`coverage`: every
 regex compiles, every id exists, and the table reports which bullets
 never fire), and frozen next to the playbook as a self-contained YAML

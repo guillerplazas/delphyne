@@ -15,7 +15,7 @@ the recorded responses, and a cap simply stops it earlier. So every
 capped variant of an existing run is a strict prefix of it, and its cost
 is the corresponding prefix sum of the recorded per-request prices.
 That makes the whole cap curve computable from
-`experiments/output/*/configs/*/cache.yaml` with no API calls at all.
+`obsolete/experiments/output/*/configs/*/cache.yaml` with no API calls at all.
 
 Two details make the numbers exact rather than approximate:
 
@@ -62,9 +62,9 @@ _OMPHALOS_DIR = OMPHALOS_ROOT
 SUMMARY_NAME = "results_summary.csv"
 
 DEFAULT_RUNS = (
-    "experiments/output/train_agentic",
-    "experiments/output/validation_agentic",
-    "experiments/output/test_agentic",
+    "obsolete/experiments/output/train_agentic",
+    "obsolete/experiments/output/validation_agentic",
+    "obsolete/experiments/output/test_agentic",
 )
 
 DEFAULT_MODEL = "gpt-5.6-terra"

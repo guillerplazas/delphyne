@@ -9,7 +9,7 @@ testX until Guille opens them for the final experiments.
 
 from typing import Any, cast
 
-import experiments.ace.ace_adaptation as ad  # noqa: E402
+import obsolete.experiments.ace.ace_adaptation as ad  # noqa: E402
 from tools.data.ace_review_benchmark import assert_training_allowed, load  # noqa: E402
 
 

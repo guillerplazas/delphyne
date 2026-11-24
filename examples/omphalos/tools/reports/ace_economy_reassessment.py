@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-CAMPAIGNS = ROOT / "experiments/campaigns"
+CAMPAIGNS = ROOT / "obsolete/experiments/campaigns"
 SOURCES = {
     "main": ("ace_economy_20260916", "analysis/results.json", 400),
     "budget": ("ace_economy_budget_20260916", "results.json", 80),

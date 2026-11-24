@@ -1,7 +1,7 @@
 """
 One screen: every X / ACE experiment directory's ground-truth status.
 
-For each directory under `experiments/output/` that belongs to the X
+For each directory under `obsolete/experiments/output/` that belongs to the X
 partitions study (baselines, ACE evaluation arms, online chains,
 adaptation drivers), reads `experiment.yaml` and classifies every
 registered config by what is actually on disk (`omphalos_launch.
@@ -32,7 +32,7 @@ import tools.maintenance.stop_launches as sl  # noqa: E402
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-OUTPUT = _OMPHALOS_DIR / "experiments" / "output"
+OUTPUT = _OMPHALOS_DIR / "obsolete" / "experiments" / "output"
 _X_DIRS = re.compile(
     r"^(x_(train|validation|test)_agentic|ace_x_.*_agentic|"
     r"acet_x_.*_agentic|ace_ladon_.*_agentic|ace_triggers_.*|ace_repairs_.*|"

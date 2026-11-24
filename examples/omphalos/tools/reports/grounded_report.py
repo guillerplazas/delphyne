@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 import ace.ace_grounded as ag  # noqa: E402
-from experiments.ace.ace_bounded_experiment import CAMPAIGN, digest  # noqa: E402
+from obsolete.experiments.ace.ace_bounded_experiment import CAMPAIGN, digest  # noqa: E402
 from runtime.campaign_budget import Ledger  # noqa: E402
 from tools.analysis.cell_records import cells_of_run  # noqa: E402
 from delphyne.utils.typing import pydantic_load  # noqa: E402
@@ -42,7 +42,7 @@ def panel() -> None:
     evidence = json.loads((CAMPAIGN / "evidence_v2.json").read_text())
     state = pydantic_load(ag.AdaptationState, evidence["state"])
     for path in sorted(
-        (ROOT / "experiments/output/ace_bounded_adapt/configs").glob(
+        (ROOT / "obsolete/experiments/output/ace_bounded_adapt/configs").glob(
             "*/result.yaml"
         )
     ):
@@ -67,7 +67,7 @@ def panel() -> None:
     records = {
         r.bench: r
         for r in cells_of_run(
-            ROOT / "experiments/output/ace_review_calibration"
+            ROOT / "obsolete/experiments/output/ace_review_calibration"
         )
         if r.arm == "baseline-r64" and r.seed == "0"
     }
@@ -126,7 +126,7 @@ def receipts() -> dict[str, float]:
 
 def observations(phase: str) -> dict[str, tuple[tuple[str, str], Observation]]:
     charged = receipts()
-    run = ROOT / f"experiments/output/ace_bounded_{phase}"
+    run = ROOT / f"obsolete/experiments/output/ace_bounded_{phase}"
     out: dict[str, tuple[tuple[str, str], Observation]] = {}
     for record in cells_of_run(run):
         directory = run / "configs" / record.name
@@ -151,7 +151,7 @@ def observations(phase: str) -> dict[str, tuple[tuple[str, str], Observation]]:
 def diagnostics(phase: str, name: str) -> dict[str, Any]:
     cache = (
         ROOT
-        / f"experiments/output/ace_bounded_{phase}/configs/{name}/cache.yaml"
+        / f"obsolete/experiments/output/ace_bounded_{phase}/configs/{name}/cache.yaml"
     )
     output: dict[str, Any] = {
         "seconds": 0.0,
@@ -207,7 +207,7 @@ def execution_hashes() -> dict[str, str]:
             "runtime/model_registry.py",
             "delphyne.yaml",
             "demos/grounded.demo.yaml",
-            "experiments/ace/ace_bounded_experiment.py",
+            "obsolete/experiments/ace/ace_bounded_experiment.py",
         )
     ]
     for prefix in (
@@ -297,7 +297,7 @@ def freeze() -> None:
             "comparator": "ace_review_development/x3-r64/seed0",
             "comparator_sha256": digest(
                 ROOT
-                / "experiments/campaigns/ace_review_20260908/development_cells.json"
+                / "obsolete/experiments/campaigns/ace_review_20260908/development_cells.json"
             ),
             "families": families(
                 dict(mf.load_partition("benchmarks/validationX.txt"))
@@ -341,7 +341,7 @@ def final() -> None:
     expected = [(n, "0") for n in problems]
     source = (
         ROOT
-        / "experiments/campaigns/ace_review_20260908/development_cells.json"
+        / "obsolete/experiments/campaigns/ace_review_20260908/development_cells.json"
     )
     prior = json.loads(source.read_text())
     if digest(source) != frozen["comparator_sha256"]:
@@ -382,7 +382,7 @@ def final() -> None:
     cached_cost = sum(
         r.cost
         for r in cells_of_run(
-            ROOT / "experiments/output/ace_bounded_validation"
+            ROOT / "obsolete/experiments/output/ace_bounded_validation"
         )
     )
     result["billing_reconciliation"] = {

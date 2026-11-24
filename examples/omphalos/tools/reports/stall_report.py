@@ -437,7 +437,7 @@ def _resolve(raw: str) -> Path:
         return p
     if (_OMPHALOS_DIR / raw).exists():
         return _OMPHALOS_DIR / raw
-    return _OMPHALOS_DIR / "experiments" / "output" / raw
+    return _OMPHALOS_DIR / "obsolete" / "experiments" / "output" / raw
 
 
 def main() -> int:

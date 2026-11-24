@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from experiments import ace_economy_validation as c
+from obsolete.experiments import ace_economy_validation as c
 from runtime.model_registry import pricing_for
 
 

@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 from ace.rocq_snippets import check_snippet
-from experiments import writer_draft_experiment as c
+from obsolete.experiments import writer_draft_experiment as c
 from prove_grounded import grounded_search
 from prove_snippets import SnippetAddition, WriteCheckedRocqAdvice
 from prove_writer_drafts import (

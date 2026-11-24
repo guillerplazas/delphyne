@@ -9,7 +9,7 @@ rejected proposal the prover fixed on its next attempt, the pair
 Mining those pairs over a pool ranks, per failure class (fine
 taxonomy included — `ring-failure`, `unify-failure`, … never reached a
 digest before), what actually fixes the class on this benchmark, with
-verbatim examples. `experiments/ace/ace_repairs_experiment.py` hands the
+verbatim examples. `obsolete/experiments/ace/ace_repairs_experiment.py` hands the
 ranked digest to a stronger model (`prove_ace.WriteRepairBullets`)
 that writes at most a few bullets *with their triggers*, passes them
 through the grounding gate and appends them to a frozen playbook.

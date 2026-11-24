@@ -7,7 +7,7 @@ run stays out of the routine testX-free `make test` until Guille opens
 testX for the final experiments.
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT, OMPHALOS_ROOT
 
 # pyright: strict
 
@@ -18,7 +18,7 @@ _OMPHALOS_DIR = OMPHALOS_ROOT
 
 def test_rebuild_identity_on_archived_run() -> None:
     """A finished archived run must need zero changes (read-only)."""
-    run = _OMPHALOS_DIR / "experiments" / "output" / "x_validation_agentic"
+    run = OBSOLETE_ROOT / "experiments" / "output" / "x_validation_agentic"
     if not (run / "experiment.yaml").exists():
         print("  (archived run not present; skipped)")
         return
@@ -31,11 +31,11 @@ def test_rebuild_identity_on_archived_run() -> None:
         context=dp.workspace_execution_context(
             str(
                 _OMPHALOS_DIR
-                / "experiments/baselines/x_validation_experiment.py"
+                / "obsolete/experiments/baselines/x_validation_experiment.py"
             )
         ),
         configs=None,
-        output_dir="experiments/output/x_validation_agentic",
+        output_dir="obsolete/experiments/output/x_validation_agentic",
     )
     delta = exp.rebuild(write=False)
     assert delta.counts.get("done", 0) == 80, delta.counts

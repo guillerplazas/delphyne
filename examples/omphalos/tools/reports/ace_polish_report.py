@@ -20,7 +20,7 @@ from delphyne.utils.typing import pydantic_load
 
 import ace.ace_grounded as ag
 from ace.ace_evidence import import_signature, unknown_identifier
-from experiments.ace.ace_polish_experiment import (
+from obsolete.experiments.ace.ace_polish_experiment import (
     CAMPAIGN,
     MECHANISMS,
     ROOT,
@@ -71,8 +71,8 @@ def checks(directory: Path) -> list[dict[str, Any]]:
 def source_hashes() -> dict[str, str]:
     paths = {
         ROOT / "delphyne.yaml",
-        ROOT / "experiments/ace/ace_polish_experiment.py",
-        ROOT / "experiments/ace/ace_bounded_experiment.py",
+        ROOT / "obsolete/experiments/ace/ace_polish_experiment.py",
+        ROOT / "obsolete/experiments/ace/ace_bounded_experiment.py",
     }
     for pattern in (
         "prove_*.py",
@@ -180,7 +180,7 @@ def prepare() -> None:
         raise ValueError("refusing to overwrite demonstrations")
     demo_path.write_text(yaml.safe_dump(demos, sort_keys=False))
 
-    run = ROOT / "experiments/output/ace_control_cycle_tuning"
+    run = ROOT / "obsolete/experiments/output/ace_control_cycle_tuning"
     records = list(cells_of_run(run))
     inventory: dict[str, Any] = {}
     for row in records:
@@ -424,7 +424,7 @@ def accounting() -> dict[str, Any]:
 
 def observations(phase: str) -> tuple[dict[str, Observation], dict[str, Any]]:
     costs = charged_cells()
-    rows = list(cells_of_run(ROOT / f"experiments/output/ace_polish_{phase}"))
+    rows = list(cells_of_run(ROOT / f"obsolete/experiments/output/ace_polish_{phase}"))
     out: dict[str, Observation] = {}
     details: dict[str, Any] = {}
     for row in rows:
@@ -446,7 +446,7 @@ def observations(phase: str) -> tuple[dict[str, Observation], dict[str, Any]]:
         }
         exception = (
             ROOT
-            / f"experiments/output/ace_polish_{phase}/configs"
+            / f"obsolete/experiments/output/ace_polish_{phase}/configs"
             / row.name
             / "exception.txt"
         )
@@ -646,7 +646,7 @@ def report() -> None:
         if row["qualified"]:
             continue
         history = checks(
-            ROOT / "experiments/output/ace_polish_validation/configs" / cell
+            ROOT / "obsolete/experiments/output/ace_polish_validation/configs" / cell
         )
         local_events = [e for e in events if e.get("cell") == cell]
         last = history[-1] if history else {}

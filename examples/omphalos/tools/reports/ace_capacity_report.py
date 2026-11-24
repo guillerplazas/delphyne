@@ -21,7 +21,7 @@ from typing import Any, cast
 import numpy as np
 import yaml
 
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 from runtime.model_registry import price_tokens
 from tools.analysis import paired_evaluation as paired
 from tools.analysis.cell_records import (

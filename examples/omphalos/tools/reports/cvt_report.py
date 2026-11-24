@@ -41,7 +41,7 @@ from tools.analysis.decision_audit import (
 )
 from runtime.model_registry import pricing_for  # noqa: E402
 
-RUN = Path("experiments/output/luna_cvt_ablation")
+RUN = Path("obsolete/experiments/output/luna_cvt_ablation")
 
 ARMS = {"on": "cvt-on", "off": "cvt-off"}
 

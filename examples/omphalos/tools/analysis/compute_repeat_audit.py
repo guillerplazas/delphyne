@@ -13,7 +13,7 @@ it live).
 Usage:
     python -m tools.analysis.compute_repeat_audit [dir ...]
 
-With no arguments, every `experiments/output/*/configs/*/cache.yaml`
+With no arguments, every `obsolete/experiments/output/*/configs/*/cache.yaml`
 is scanned. Exit code 0 iff no repeated request diverges.
 """
 
@@ -84,7 +84,7 @@ def main(argv: list[str]) -> int:
     else:
         dirs = sorted(
             d
-            for d in (OMPHALOS_DIR / "experiments" / "output").iterdir()
+            for d in (OMPHALOS_DIR / "obsolete" / "experiments" / "output").iterdir()
             if d.is_dir() and (d / "configs").is_dir()
         )
     total_calls = total_repeated = total_divergent = 0

@@ -17,7 +17,7 @@ from delphyne.utils.typing import pydantic_load
 import pytest
 
 from ace.rocq_snippets import SnippetReceipt
-from experiments import writer_receipt_experiment as c
+from obsolete.experiments import writer_receipt_experiment as c
 from prove_grounded import grounded_search
 from prove_writer_drafts import DraftAdvice, DraftDecision, draft_examples
 from prove_writer_receipts import (

@@ -42,7 +42,7 @@ Usage:
     python -m tools.analysis.trace_facts --markdown out.md --json out.json
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT, OMPHALOS_ROOT
 
 # pyright: strict
 
@@ -266,7 +266,7 @@ def analyse(
     attempts: Mapping[str, Sequence[sr.Attempt]],
 ) -> dict[str, Any]:
     result: dict[str, Any] = dict(
-        source=str(sr.CELLS.relative_to(_ROOT)),
+        source=str(sr.CELLS.relative_to(OBSOLETE_ROOT)),
         missing_tactics=list(MISSING_TACTICS),
         configurations={},
         against_parent=[],

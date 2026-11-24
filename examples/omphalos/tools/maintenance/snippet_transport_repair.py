@@ -14,7 +14,7 @@ import json
 import shutil
 import time
 
-from experiments import snippet_experiment as c
+from obsolete.experiments import snippet_experiment as c
 
 RECEIPT = "29f2101c9e6b441cae9ac3d307ed7821"
 

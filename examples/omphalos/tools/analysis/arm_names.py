@@ -15,7 +15,7 @@ gain inside the starting point. Guille fixed the reading on 2026-11-18:
 
 Every generated table takes its wording from here, so the names cannot
 drift apart again. Definitions of the codes themselves: the independent
-ACE audit, `report/ace_independent_audit/long_report.md`.
+ACE audit, `obsolete/report/ace_independent_audit/long_report.md`.
 """
 
 # pyright: strict

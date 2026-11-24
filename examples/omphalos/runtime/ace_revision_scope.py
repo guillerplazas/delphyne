@@ -28,9 +28,9 @@ def install() -> None:
         for line in (ROOT / f"benchmarks/{part}.txt").read_text().splitlines()
         if line.strip() and not line.startswith("#")
     }
-    campaign = ROOT / "experiments/campaigns" / NAME
-    output = ROOT / "experiments/output" / NAME
-    prior = ROOT / "experiments/campaigns/ace_roles_20260913"
+    campaign = ROOT / "obsolete/experiments/campaigns" / NAME
+    output = ROOT / "obsolete/experiments/output" / NAME
+    prior = ROOT / "obsolete/experiments/campaigns/ace_roles_20260913"
     mixed = {
         ROOT / p
         for p in (
@@ -71,7 +71,7 @@ def install() -> None:
             denied |= (
                 p.name not in ("trainX.txt", "validationX.txt") or writing
             )
-        if p.is_relative_to(ROOT / "experiments/campaigns"):
+        if p.is_relative_to(ROOT / "obsolete/experiments/campaigns"):
             permitted_prior = p.is_relative_to(prior / "sources") or p in {
                 prior / "runtime.json",
                 prior / "interruption.json",
@@ -80,9 +80,9 @@ def install() -> None:
             denied |= not (
                 p.is_relative_to(campaign) or permitted_prior and not writing
             )
-        if p.is_relative_to(ROOT / "experiments/output"):
+        if p.is_relative_to(ROOT / "obsolete/experiments/output"):
             denied |= not p.is_relative_to(output)
-        if p.is_relative_to(ROOT / "experiments/previous"):
+        if p.is_relative_to(ROOT / "obsolete/experiments/previous"):
             denied = True
         if denied:
             raise PermissionError(

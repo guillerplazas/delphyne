@@ -1,5 +1,5 @@
 """
-Chart data for `report/ace_x_report.html` — the ACE v2 study on the X
+Chart data for `obsolete/report/ace_x_report.html` — the ACE v2 study on the X
 partitions, plus the solves-vs-cost evolution of the agentic prover.
 
 Offline: reads recorded runs, recomputes every cost from token counts
@@ -7,7 +7,7 @@ at today's dated rate (`model_registry.pricing_for`), and rewrites only
 the `const NAME = ...;` lines of the report, so prose and styling
 survive a regeneration and a run that finds nothing to change is a
 check that the figures still match the data. A JSON sidecar
-(`report/ace_x_report.data.json`) is written as well, so the numbers
+(`obsolete/report/ace_x_report.data.json`) is written as well, so the numbers
 can be read without a browser.
 
 Blocks:
@@ -67,10 +67,10 @@ from tools.analysis.cell_records import CellRecord, cells_of_run  # noqa: E402
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
 
-REPORT = _OMPHALOS_DIR / "report" / "ace_x_report.html"
-SIDECAR = _OMPHALOS_DIR / "report" / "ace_x_report.data.json"
-OUTPUT = _OMPHALOS_DIR / "experiments" / "output"
-PLAYBOOKS = _OMPHALOS_DIR / "experiments" / "playbooks"
+REPORT = _OMPHALOS_DIR / "obsolete" / "report" / "ace_x_report.html"
+SIDECAR = _OMPHALOS_DIR / "obsolete" / "report" / "ace_x_report.data.json"
+OUTPUT = _OMPHALOS_DIR / "obsolete" / "experiments" / "output"
+PLAYBOOKS = _OMPHALOS_DIR / "obsolete" / "experiments" / "playbooks"
 BENCHMARKS = _OMPHALOS_DIR / "benchmarks"
 
 LUNA = "gpt-5.6-luna"
@@ -193,35 +193,35 @@ EVOLUTION_ARMS: tuple[
     (
         "gpt54",
         "gpt-5.4 · rich · chat (2026-06)",
-        "experiments/previous/gpt54_set3_agentic",
+        "obsolete/experiments/previous/gpt54_set3_agentic",
         "gpt-5.4-2026-03-05",
         None,
     ),
     (
         "terra_chat",
         "terra · rich · chat, uncapped (2026-07-21)",
-        "experiments/output/test_agentic",
+        "obsolete/experiments/output/test_agentic",
         "gpt-5.6-terra",
         {"toolset": "rich"},
     ),
     (
         "terra_resp",
         "terra · Responses · low · $0.30 cap (2026-08-12)",
-        "experiments/output/responses_test_agentic",
+        "obsolete/experiments/output/responses_test_agentic",
         "gpt-5.6-terra",
         None,
     ),
     (
         "luna",
         "luna · core · medium · $0.05 cap (2026-08-13)",
-        "experiments/output/luna_test_agentic",
+        "obsolete/experiments/output/luna_test_agentic",
         LUNA,
         {"reasoning_effort": "medium", "toolset": "core"},
     ),
     (
         "ace_v1",
         "luna + ACE v1 playbook (2026-08-24)",
-        "experiments/output/ace_test_agentic",
+        "obsolete/experiments/output/ace_test_agentic",
         LUNA,
         None,
     ),

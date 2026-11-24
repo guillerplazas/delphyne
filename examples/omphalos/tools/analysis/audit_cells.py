@@ -23,7 +23,7 @@ can say so.
 Rows use the export's columns. No model call; trainX and validationX only.
 """
 
-from runtime.paths import OMPHALOS_ROOT
+from runtime.paths import OBSOLETE_ROOT
 
 # pyright: strict
 
@@ -33,7 +33,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from typing import Any, cast
 
-AUDIT = OMPHALOS_ROOT / "report/ace_independent_audit"
+AUDIT = OBSOLETE_ROOT / "report/ace_independent_audit"
 EXPORT = AUDIT / "writing_brief_v2/cells.csv"
 FRESH = AUDIT / "fresh_cells.json"
 PAID = "paid model run"

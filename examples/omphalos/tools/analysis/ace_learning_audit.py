@@ -19,7 +19,7 @@ from delphyne.utils.typing import pydantic_load
 from ace.learning_contracts import observe_local_progress
 from ace.role_revision import ReflectionProduct, WriterProduct
 from ace.rocq_snippets import check_snippet
-from experiments import ace_learning_experiment as c
+from obsolete.experiments import ace_learning_experiment as c
 from runtime.campaign_budget import CampaignResponsesModel
 
 

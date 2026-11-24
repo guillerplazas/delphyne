@@ -15,7 +15,7 @@ from delphyne.stdlib.models import LLMOutput, LLMRequest, LLMResponse
 from delphyne.stdlib.tasks import run_command
 import pytest
 
-from experiments import ace_economy_experiment as c
+from obsolete.experiments import ace_economy_experiment as c
 from runtime.campaign_budget import CampaignResponsesModel, Ledger
 
 

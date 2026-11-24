@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from experiments.ace_thesis import campaign as c
+from obsolete.experiments.ace_thesis import campaign as c
 from tools.maintenance import ace_thesis_validation_recovery as recovery
 
 

@@ -16,7 +16,7 @@ from typing import Any, override
 
 import delphyne as dp
 
-from experiments.ace_thesis import campaign as campaign
+from obsolete.experiments.ace_thesis import campaign as campaign
 from tools.maintenance import ace_thesis_recovery as protocol
 
 

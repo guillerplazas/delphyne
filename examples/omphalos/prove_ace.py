@@ -294,7 +294,7 @@ class ReflectOnTrajectory(dp.Query[Reflection]):
     keys must not depend on external files): `outcome` is the verdict
     line ("SOLVED ..." / "NOT SOLVED ..."), `playbook` the rendered
     markdown with bullet ids, `trajectory` the rendered transcript of
-    the attempt (see `experiments/ace/ace_adaptation.py` for the exact
+    the attempt (see `obsolete/experiments/ace/ace_adaptation.py` for the exact
     rendering). There are no ground-truth labels in this domain; the
     Rocq verifier's feedback inside the trajectory is the only
     supervision (the paper's "offline, no GT labels" setting).
@@ -939,7 +939,7 @@ class AssignTriggers(dp.Query[TriggerAssignment]):
     names Rocq did not know, the failing tactic heads). Run once per
     playbook, by a stronger model than the generator if wanted; the
     answer is validated and frozen by
-    `experiments/ace/ace_triggers_experiment.py`.
+    `obsolete/experiments/ace/ace_triggers_experiment.py`.
     """
 
     playbook: str

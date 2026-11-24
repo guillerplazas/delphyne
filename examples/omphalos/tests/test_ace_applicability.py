@@ -273,7 +273,7 @@ def test_screen_does_not_expand_on_incidental_wins() -> None:
 
 
 def test_stage_locks_and_exact_cells() -> None:
-    import experiments.ace.ace_applicability_experiment as ex
+    import obsolete.experiments.ace.ace_applicability_experiment as ex
 
     assert len(ex.configs("a")) == 48
     assert len(ex.configs("b")) == 24

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = OMPHALOS_ROOT
-CAMPAIGN = ROOT / "experiments/campaigns/ace_review_20260908"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_review_20260908"
 
 
 def write_frozen(path: Path, content: str) -> None:
@@ -132,7 +132,7 @@ def main() -> None:
         )
     exceptions: list[dict[str, Any]] = []
     for phase in ("calibration", "development", "confirmation", "terra"):
-        run = ROOT / f"experiments/output/ace_review_{phase}/configs"
+        run = ROOT / f"obsolete/experiments/output/ace_review_{phase}/configs"
         for path in sorted(run.glob("*/exception.txt*")):
             if path.is_file():
                 raw = path.read_bytes()

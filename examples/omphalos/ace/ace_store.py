@@ -12,7 +12,7 @@ playbook *under that hash* makes the pin the address, and the batch
 semantics of the paper (every member sees the batch-start context)
 fall out for free.
 
-Layout, per variant directory (`experiments/playbooks/ace_adaptation_
+Layout, per variant directory (`obsolete/experiments/playbooks/ace_adaptation_
 <variant>/`, unsuffixed for the legacy `train` run):
 
     by_hash/<sha256>.yaml     source of truth, write-once
@@ -39,7 +39,7 @@ import yaml
 from ace.ace_playbook import Playbook
 
 _OMPHALOS_DIR = OMPHALOS_ROOT
-PLAYBOOKS_DIR = _OMPHALOS_DIR / "experiments" / "playbooks"
+PLAYBOOKS_DIR = _OMPHALOS_DIR / "obsolete" / "experiments" / "playbooks"
 
 LEGACY_VARIANT = "train"
 """

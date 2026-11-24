@@ -2,7 +2,7 @@
 Cost/performance frontier report for the train-partition gpt-5.6
 sweeps.
 
-Reads `experiments/output/train_{standard,agentic}/results_summary.csv`
+Reads `obsolete/experiments/output/train_{standard,agentic}/results_summary.csv`
 (regenerate with `make summary-train`) and prints, per (model,
 baseline): pass rate, total spend, and dollars per solved problem.
 

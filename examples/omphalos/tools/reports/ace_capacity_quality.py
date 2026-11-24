@@ -19,7 +19,7 @@ from typing import Any, cast
 
 from ace.ace_evidence import grounding_verdict
 from ace.ace_verified_snippets import SnippetWitness, preserve_verified_snippet
-from experiments.ace import ace_capacity_experiment as c
+from obsolete.experiments.ace import ace_capacity_experiment as c
 from runtime import pytanque_utils as pt
 from experiments.common.ace_pools import POOLS
 from tools.reports.ace_attribution_diagnosis import candidate_references

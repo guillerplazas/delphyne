@@ -17,8 +17,8 @@ import yaml
 
 from ace.rocq_snippets import check_snippet, context_for
 from ace.terminal_evidence import extract_terminal_evidence
-from experiments.ace.ace_attribution_experiment import read as reference_read
-from experiments.coverage_cycle_experiment import partition
+from obsolete.experiments.ace.ace_attribution_experiment import read as reference_read
+from obsolete.experiments.coverage_cycle_experiment import partition
 from prove_grounded import ProposeProofScriptGroundedSnippets
 from runtime import pytanque_utils as pt
 from runtime.paths import OMPHALOS_ROOT as ROOT
@@ -27,7 +27,7 @@ from runtime.paths import OMPHALOS_ROOT as ROOT
 def build() -> None:
     path = (
         ROOT
-        / "experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
+        / "obsolete/experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
     )
     witness = json.loads(path.read_text())
     square = context_for(

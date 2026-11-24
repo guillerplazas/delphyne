@@ -1,6 +1,6 @@
 """Immutable inputs and accounting for the approved ACE model suite.
 
-Both harnesses use experiments.ace.ace_models_experiment. No provider
+Both harnesses use obsolete.experiments.ace.ace_models_experiment. No provider
 requests are made by registration, scoring, status, or dry-run commands.
 """
 
@@ -22,7 +22,7 @@ import delphyne as dp
 from delphyne.utils.typing import pydantic_load
 
 from ace.ace_playbook import Playbook
-from experiments.ace.ace_bounded_experiment import (
+from obsolete.experiments.ace.ace_bounded_experiment import (
     BoundedConfig,
     INCUMBENT,
     INCUMBENT_SHA,
@@ -31,14 +31,14 @@ from experiments.ace.ace_bounded_experiment import (
 import experiments.common.miniF2F_bench as mf
 from runtime.campaign_budget import Ledger
 from runtime.model_registry import OmphalosReasoningEffort, price_tokens
-from runtime.paths import OMPHALOS_ROOT as ROOT
+from runtime.paths import OMPHALOS_ROOT as ROOT, recorded
 from runtime.runtime_profiles import RuntimeProfile
 from tools.analysis.cell_records import cells_of_run
 from tools.analysis.paired_evaluation import Observation
 from tools.reports.grounded_report import families, write_new
 
-CAMPAIGN = ROOT / "experiments/campaigns/ace_models_20260910"
-OUTPUT = ROOT / "experiments/output/ace_models_20260910"
+CAMPAIGN = ROOT / "obsolete/experiments/campaigns/ace_models_20260910"
+OUTPUT = ROOT / "obsolete/experiments/output/ace_models_20260910"
 ALLOCATIONS = dict(
     prover=3.0,
     adaptation=5.0,
@@ -237,9 +237,9 @@ def source_hashes() -> dict[str, str]:
         "prompts/**/*.jinja",
         "demos/*.demo.yaml",
         "experiments/common/*.py",
-        "experiments/ace/ace_models*.py",
-        "experiments/ace/ace_adaptation.py",
-        "experiments/ace/ace_bounded_experiment.py",
+        "obsolete/experiments/ace/ace_models*.py",
+        "obsolete/experiments/ace/ace_adaptation.py",
+        "obsolete/experiments/ace/ace_bounded_experiment.py",
         "tools/analysis/*.py",
     ):
         paths.update(ROOT.glob(pattern))
@@ -261,7 +261,7 @@ def execution_hashes() -> dict[str, str]:
             raise ValueError("amendment belongs to another registration")
         allowed = {
             "experiments/common/ace_model_campaign.py",
-            "experiments/ace/ace_models_experiment.py",
+            "obsolete/experiments/ace/ace_models_experiment.py",
         }
         for name, change in amendment["changes"].items():
             if name not in allowed or expected[name] != change["before"]:
@@ -328,9 +328,13 @@ def prepare() -> None:
         return
     train = dict(mf.load_partition("benchmarks/trainX.txt"))
     validation = dict(mf.load_partition("benchmarks/validationX.txt"))
-    profile = ROOT / "experiments/campaigns/ace_review_20260908/runtime.json"
+    profile = (
+        ROOT
+        / "obsolete/experiments/campaigns/ace_review_20260908/runtime.json"
+    )
     artifact = (
-        ROOT / "experiments/campaigns/ace_bounded_20260908/artifact_v2.json"
+        ROOT
+        / "obsolete/experiments/campaigns/ace_bounded_20260908/artifact_v2.json"
     )
     if Playbook.load(INCUMBENT).sha256() != INCUMBENT_SHA:
         raise ValueError("incumbent changed")
@@ -409,7 +413,7 @@ def proof_config(
         if phase == "validation"
         else "benchmarks/trainX.txt"
     )
-    pb = Playbook.load(ROOT / playbook)
+    pb = Playbook.load(recorded(playbook))
     if pb.sha256() == INCUMBENT_SHA:
         playbook = str(INCUMBENT.relative_to(ROOT))
     return ModelProofConfig(
@@ -463,7 +467,7 @@ def launch(
             [
                 sys.executable,
                 "-m",
-                "experiments.ace.ace_models_experiment",
+                "obsolete.experiments.ace.ace_models_experiment",
                 f"--batch={batch}",
                 "run",
                 f"--max_workers={workers}",
@@ -532,7 +536,7 @@ def launch(
                 [
                     sys.executable,
                     "-m",
-                    "experiments.ace.ace_models_experiment",
+                    "obsolete.experiments.ace.ace_models_experiment",
                     f"--batch={batch}",
                     f"--retry-manifest={retry_id}",
                     "run",

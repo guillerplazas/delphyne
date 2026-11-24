@@ -24,7 +24,7 @@ from runtime.tool_budget import ToolLimits
 from runtime.grounded_control import claim_recovery
 from delphyne.stdlib.streams import stream_transformer, Stream
 from tools.reports.change_control_report import read
-from experiments.ace.ace_mechanisms_experiment import select
+from obsolete.experiments.ace.ace_mechanisms_experiment import select
 
 
 def state_at(index: int = 1) -> aa.RepairState:

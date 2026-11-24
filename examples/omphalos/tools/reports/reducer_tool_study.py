@@ -23,7 +23,7 @@ from delphyne.utils.typing import pydantic_load
 import yaml
 
 from ace import rocq_snippets as rs
-from experiments import snippet_experiment as c
+from obsolete.experiments import snippet_experiment as c
 from prove_grounded import grounded_search
 from prove_snippets import (
     CheckedWriting,
@@ -41,7 +41,7 @@ def source() -> rs.SnippetContext:
     witness = json.loads(
         (
             c.ROOT
-            / "experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
+            / "obsolete/experiments/campaigns/ace_capacity_20260912/snippet_witness.json"
         ).read_text()
     )
     return rs.context_for(

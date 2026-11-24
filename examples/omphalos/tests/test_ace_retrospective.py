@@ -18,10 +18,10 @@ from tools.reports.ace_retrospective import (
     "path",
     [
         "benchmarks/testX.txt",
-        "experiments/output/x_test_agentic/experiment.yaml",
-        "experiments/campaigns/coverage_20260911/RESULTS.md",
-        "experiments/campaigns/ace_review_20260908/final_report.json",
-        "experiments/campaigns/coverage_20260911/test_report.json",
+        "obsolete/experiments/output/x_test_agentic/experiment.yaml",
+        "obsolete/experiments/campaigns/coverage_20260911/RESULTS.md",
+        "obsolete/experiments/campaigns/ace_review_20260908/final_report.json",
+        "obsolete/experiments/campaigns/coverage_20260911/test_report.json",
     ],
 )
 def test_closed_or_mixed_inputs_rejected_before_open(path: str) -> None:

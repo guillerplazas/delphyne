@@ -33,7 +33,7 @@ turns out to be a property of the toolset rather than the model — see
 the 2026-08-13 entry in PROGRESS.md.
 
 Usage:
-    python -m tools.analysis.failure_analysis experiments/output/luna_test_agentic
+    python -m tools.analysis.failure_analysis obsolete/experiments/output/luna_test_agentic
     python -m tools.analysis.failure_analysis <run> <run> --compare
     python -m tools.analysis.failure_analysis <run> --examples 3
     python -m tools.analysis.failure_analysis <run> --json out.json
