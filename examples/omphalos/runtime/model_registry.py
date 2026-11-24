@@ -66,8 +66,9 @@ measured about it.
 
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import delphyne as dp
 from delphyne.stdlib.models import (
@@ -205,6 +206,41 @@ Two limits of these figures:
 # fmt: on
 
 
+@dataclass(frozen=True)
+class KitSurcharges:
+    """What KIT charges on top of the three rates of `ModelPricing`."""
+
+    cache_write: float = 1.0
+    """Factor on the input rate for input tokens written to the cache."""
+    long_context_tokens: int | None = None
+    """Input size of one request above which the long-context factors
+    apply; `None` when the model has no such rule."""
+    long_input: float = 1.0
+    long_output: float = 1.0
+
+
+KIT_GATEWAY_SURCHARGES: Mapping[str, KitSurcharges] = {
+    # Cache writes: KIT's page, read 2026-11-20 ("25% surcharge on cache
+    # writes for GPT 5.6 and later"). Long context: the page's footnote
+    # as an automated summary gave it on 2026-11-23 (above 272,000 input
+    # tokens, input x2 and output x1.5); to be confirmed by hand. No
+    # recorded baseline request comes near that size.
+    "azure.gpt-5.6-luna": KitSurcharges(
+        cache_write=1.25,
+        long_context_tokens=272_000,
+        long_input=2.0,
+        long_output=1.5,
+    ),
+    "kit.glm-5.3-flash": KitSurcharges(),
+    "kit.deepseek-v4-flash": KitSurcharges(),
+}
+"""
+Surcharges per gateway model, maintained by hand next to
+`KIT_GATEWAY_PRICING`: a model priced there must have an entry here, so
+that a report never silently uses the three-rate price for a model that
+is charged more (`kit_gateway_cost` raises otherwise).
+"""
+
 KIT_GATEWAY_PREFIX = "kit:"
 """Model-name prefix that selects the KIT gateway in `make_model`."""
 
@@ -231,6 +267,69 @@ def kit_gateway_model_id(model_name: str) -> str | None:
     if not model_name.startswith(KIT_GATEWAY_PREFIX):
         return None
     return model_name.removeprefix(KIT_GATEWAY_PREFIX)
+
+
+def kit_gateway_cost(
+    gateway_id: str, usage: Mapping[str, Any], on: date
+) -> dict[str, Any]:
+    """
+    What KIT charges for one request, from the usage block the gateway
+    returned, with the surcharges the in-run price leaves out.
+
+    Why two prices exist: the solver's stopping rule uses the three-rate
+    `ModelPricing` (Delphyne has no rate for cache writes), so the price a
+    run records is low by the cache-write surcharge. A report states what
+    the run cost, which is this figure.
+
+    Cache writes are charged only if the gateway reports them
+    (`input_tokens_details.cache_write_tokens`). When it does not, the
+    exact charge is unknown and two bounds are returned: `price`, as if
+    nothing was written, and `price_upper`, as if every input token that
+    was not a cache hit was written. `exact` says which case applies.
+    """
+    rates = _kit_gateway_pricing(gateway_id, on)
+    surcharges = KIT_GATEWAY_SURCHARGES.get(gateway_id)
+    if surcharges is None:
+        raise ValueError(
+            f"No KIT surcharges registered for {gateway_id!r}. Add an entry "
+            "to KIT_GATEWAY_SURCHARGES (an empty one if KIT charges none)."
+        )
+    details = cast(Mapping[str, Any], usage.get("input_tokens_details") or {})
+    inp, out = usage.get("input_tokens"), usage.get("output_tokens")
+    cached = details.get("cached_tokens", 0)
+    written = details.get("cache_write_tokens")
+    counts = [inp, out, cached] + ([] if written is None else [written])
+    if any(type(v) is not int or v < 0 for v in counts):
+        raise ValueError("Missing or invalid token usage")
+    inp, out, cached = cast(int, inp), cast(int, out), cast(int, cached)
+    if cached + (written or 0) > inp:
+        raise ValueError("Cache categories exceed input")
+    long = (
+        surcharges.long_context_tokens is not None
+        and inp > surcharges.long_context_tokens
+    )
+    input_factor = surcharges.long_input if long else 1.0
+    output_factor = surcharges.long_output if long else 1.0
+
+    def price(writes: int) -> float:
+        ordinary = inp - cached - writes
+        return (
+            ordinary * rates.dollars_per_input_token
+            + cached * rates.dollars_per_cached_input_token
+            + writes * surcharges.cache_write * rates.dollars_per_input_token
+        ) * input_factor + out * rates.dollars_per_output_token * output_factor
+
+    exact = written is not None or surcharges.cache_write == 1.0
+    return dict(
+        input=inp,
+        cached=cached,
+        written=written,
+        output=out,
+        price=price(written or 0),
+        price_upper=price(written if written is not None else inp - cached),
+        exact=exact,
+        long_context=long,
+    )
 
 
 def _kit_gateway_pricing(gateway_id: str, on: date) -> ModelPricing:

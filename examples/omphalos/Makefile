@@ -68,6 +68,9 @@ test-unit:
 	$(GUARD) tests.test_launch_state
 	$(GUARD) pytest -q tests/test_experiment_proposal.py
 	$(GUARD) pytest -q tests/test_kit_gateway.py
+	$(GUARD) pytest -q tests/test_matrix_cascade.py tests/test_proof_blocks.py
+	$(GUARD) pytest -q tests/test_fresh_solver.py tests/test_fresh_campaign.py
+	$(GUARD) pytest -q tests/test_fresh_recheck.py
 
 # testX and the protected challenge stay closed: run ONLY when Guille
 # opens testX for the final experiments; agents never run this target.

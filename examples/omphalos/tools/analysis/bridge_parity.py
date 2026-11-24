@@ -22,6 +22,12 @@ regressions:
   pet process"); the bounded server now reports Rocq's own error;
 - `transport` — the new bridge reports a transport failure where the
   archived cell recorded a crash (`exception.txt`) or a runaway state;
+- `refused` — the script holds a forbidden proof command (`admit`,
+  `Abort`, a new axiom, ...). Since 2026-09-28 the checker refuses such a
+  script before running it (`runtime/proof_safety.py`); an archive made
+  before that date ran it. The archived verdict must itself be a
+  rejection: a script the archive *accepted* and the guard now refuses is
+  reported as `other`;
 - `other` — anything else: a regression until explained. Non-zero exit.
 
 It also reports per-call wall-clock, so the same run doubles as the
@@ -77,7 +83,7 @@ class Outcome:
     config: str
     fun: str
     seconds: float
-    verdict: str  # identical | path | timeout | crash | transport | other
+    verdict: str  # one of `VERDICTS`
     detail: str = ""
 
 
@@ -109,6 +115,19 @@ def _compute_entries(
     return out
 
 
+VERDICTS = (
+    "identical",
+    "path",
+    "timeout",
+    "crash",
+    "transport",
+    "refused",
+    "other",
+)
+REFUSED = "Forbidden proof command"
+"""How the checker words a script refused by `runtime/proof_safety.py`."""
+
+
 def _normalise_paths(text: str) -> str:
     text = _AUG_PATH_RE.sub("<AUG>", text)
     return _STABLE_PATH_RE.sub("<AUG>", text)
@@ -131,6 +150,8 @@ def _classify(
     if "transport failure" in fresh or pt.GOALS_OVERFLOW_MARKER in fresh:
         kind = "archived cell crashed" if had_exception else "runaway state"
         return "transport", kind
+    if REFUSED in fresh and archived.startswith("success: false"):
+        return "refused", "the proof-safety guard refuses a script it ran"
     # First differing line, for the report.
     a_lines, f_lines = archived.splitlines(), fresh.splitlines()
     for i, (a, b) in enumerate(zip(a_lines, f_lines)):
@@ -190,17 +211,7 @@ def main() -> int:
         t0 = time.perf_counter()
         out = run_config(c, funs)
         all_out.extend(out)
-        counts = {
-            v: sum(1 for o in out if o.verdict == v)
-            for v in (
-                "identical",
-                "path",
-                "timeout",
-                "crash",
-                "transport",
-                "other",
-            )
-        }
+        counts = {v: sum(1 for o in out if o.verdict == v) for v in VERDICTS}
         print(
             f"  [{i}/{len(configs)}] {c.name}: {len(out)} calls in "
             f"{time.perf_counter() - t0:.1f}s  {counts}",
@@ -219,7 +230,7 @@ def main() -> int:
         f"p95 {sorted(secs)[int(0.95 * (len(secs) - 1))]:.2f} s, "
         f"max {max(secs):.1f} s, total {sum(secs):.1f} s"
     )
-    for v in ("identical", "path", "timeout", "crash", "transport", "other"):
+    for v in VERDICTS:
         n = sum(1 for o in all_out if o.verdict == v)
         if n:
             print(f"  {v:9s} {n}")

@@ -202,7 +202,17 @@ def cost_cluster_p(
     deltas: dict[str, float] = defaultdict(float)
     for cell in expected:
         deltas[families.get(cell[0], cell[0])] += b[cell].cost - a[cell].cost
-    values = np.asarray([d for d in deltas.values() if abs(d) > 1e-15])
+    return sign_flip_p(list(deltas.values()), samples)
+
+
+def sign_flip_p(differences: Sequence[float], samples: int = 100000) -> float:
+    """Two-sided sign-flip test that paired differences sum to zero.
+
+    One difference per independent unit (a problem or a family). Exact
+    through 18 nonzero differences, otherwise fixed-seed Monte Carlo with
+    the plus-one correction.
+    """
+    values = np.asarray([d for d in differences if abs(d) > 1e-15])
     if not len(values):
         return 1.0
     observed = abs(float(values.sum()))

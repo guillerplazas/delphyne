@@ -24,9 +24,11 @@ from openai import omit
 
 from delphyne.stdlib import openai_api as oa
 from delphyne import Budget
+from delphyne.core.refs import ToolCall
 from delphyne.stdlib.models import (
     LLM,
     LLMBusyException,
+    LLMOutput,
     LLMRequest,
     LLMResponse,
 )
@@ -279,6 +281,12 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
     request_timeout: float = 600
     response_archive: str | None = None
     require_standard_tariff: bool = False
+    parallel_tool_calls: bool | None = None
+    """Sent as the request's `parallel_tool_calls` when not `None`.
+    `False` asks the provider for at most one tool call per reply."""
+    max_tool_calls: int | None = None
+    """Keep at most this many distinct tool calls of a reply (see
+    `limit_tool_calls`); `None` keeps the reply as received."""
 
     def _input_bound(self, req: LLMRequest) -> int:
         inp, _ = oa.translate_chat_for_responses(
@@ -386,6 +394,9 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                     service_tier="default"
                     if self.require_standard_tariff
                     else omit,
+                    parallel_tool_calls=omit
+                    if self.parallel_tool_calls is None
+                    else self.parallel_tool_calls,
                 )
         except Exception as ex:
             rejected = isinstance(ex, openai.APIStatusError) and (
@@ -465,6 +476,8 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
             truncated=response.status == "incomplete",
         )
         output, parsed_log = self._parse_response(response, req)
+        if output is not None and self.max_tool_calls is not None:
+            output = limit_tool_calls(output, self.max_tool_calls)
         return LLMResponse(
             [] if output is None else [output],
             Budget(spent),
@@ -472,6 +485,28 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
             response.model,
             usage.to_dict(),
         )
+
+
+def limit_tool_calls(output: LLMOutput, limit: int) -> LLMOutput:
+    """`output` with repeated tool calls removed and at most `limit` kept,
+    in the order the model made them.
+
+    Why: a locally hosted model answered one request with 436 tool calls,
+    many of them identical (KIT gateway check, 2026-11-20). Identical
+    calls cannot be told apart in the conversation that follows, and
+    Delphyne's Responses translation then refuses to build the next
+    request. The provider already billed the reply; only what the solver
+    acts on is reduced.
+    """
+    if limit < 1:
+        raise ValueError("at least one tool call must be allowed")
+    kept: list[ToolCall] = []
+    for call in output.tool_calls:
+        if call not in kept:
+            kept.append(call)
+    if len(kept) == len(output.tool_calls) <= limit:
+        return output
+    return replace(output, tool_calls=tuple(kept[:limit]))
 
 
 def for_campaign(model: LLM) -> LLM:

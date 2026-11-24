@@ -58,7 +58,53 @@ a run is unchanged; both harnesses use it the same way.
 - **State on 2026-11-20:** `kit:azure.gpt-5.6-luna` passed the five-problem
   check. The two local models did not: `kit.glm-5.3-flash` times out, and
   `kit.deepseek-v4-flash` returns more parallel tool calls than Delphyne's
-  Responses translation handles (`PROGRESS.md`, 2026-11-20).
+  Responses translation handles (`PROGRESS.md`, 2026-11-20). Since
+  2026-11-23 a fresh run can ask for one tool call per reply, cap the tool
+  calls it acts on and set the request timeout (next section); this is
+  untried on the gateway.
+
+### Fresh runs (since 2026-11-23)
+
+`experiments/fresh/` holds the solver and the plumbing for the runs of
+[experiment_plan.md](experiment_plan.md). Nothing in it has been run
+against a model: launching needs Guille's authorization. Both harnesses
+use it the same way.
+
+- **Registered, not launched:** `experiments/fresh/q0_qualification.py`
+  (does each model run; which reasoning effort; does the recorded cost
+  match the bill) and `experiments/fresh/e1_matrix.py` (every model on
+  120 problems, four draws). The models are one table,
+  `experiments/fresh/models.py`. Every campaign script has the same
+  command line:
+
+  ```sh
+  python -m experiments.fresh.e1_matrix cells            # no ledger needed
+  python -m experiments.fresh.e1_matrix open <ceiling>   # authorized ceiling
+  python -m experiments.fresh.e1_matrix main run --wait  # or status, rebuild
+  ```
+
+  A batch refuses to start while one of its models has no hand-checked
+  price in `runtime/model_registry.py`.
+
+- **Solver:** `fresh_solver` with `assisted=False` is the baseline and
+  with `assisted=True` the agent with automatic completion. Same prompts as
+  the recorded runs; the differences are listed in the plan, section 2.
+- **A campaign** is a folder `experiments/campaigns/<name>/` with a
+  ledger. A script builds its cells with `campaign.Job` and
+  `campaign.jobs`, names its batches, and ends in
+  `campaign.run_cli(<name>, <batches>)`, which creates the ledger with
+  the authorized ceiling (`open`) and hands a batch to the launcher.
+- **Panels:** `fit`, `check`, `matrix`, or one partition (`trainX`,
+  `validationX`, `ladonX`). testX cannot be named.
+- **Rate-limited models:** set `parallel_tool_calls=False`,
+  `max_tool_calls`, `request_timeout` and `daily_requests` on the cell. A
+  cell that would pass the daily quota raises before its first request;
+  retry it the next day.
+- **After a run:** `python -m experiments.fresh.recheck <name> <batch>`
+  re-checks every reported proof (compile, assumptions, `coqchk`), then
+  `python -m experiments.fresh.records <name> <batch> --csv matrix.csv`
+  writes the matrix. `python -m tools.analysis.cascade` scores sequences
+  of configurations on it.
 
 ## Strategies, policies and demonstrations
 
