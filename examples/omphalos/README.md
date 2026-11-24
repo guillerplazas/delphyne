@@ -88,6 +88,7 @@ gitignored.
 | [docs/*_authorizations_history.md](docs/omphalos_authorizations_history.md) | Exactly what was permitted, and when? | Closed authorizations (budgets, scope), verbatim | Outcomes (link the report) |
 | [docs/thesis_decisions.md](docs/thesis_decisions.md) (local) | What does the thesis argue, on which evidence? | Thesis-level decisions and their evidence boundary | The campaign diary |
 | `report/`, `docs/*_report.md`, campaign READMEs | Where is the full evidence? | Complete results, denominators, costs | — |
+| [docs/experiment_plan.md](docs/experiment_plan.md) | What is proposed to run next? | Experiments, panels, models, cost, how each result is read; program fixes that come first | Results, authorizations |
 | `AGENTS.md` (each scope) | What must an agent do now? | Rules in force, present tense | History (moved to the authorization histories) |
 | [archive/](archive/) | What did a file say before curation? | Uncurated originals, such as `archive/progress-08-09.md` | — |
 

@@ -213,7 +213,11 @@ either.
 ## Running experiments (since 2026-08-26)
 
 No campaign is open. Closed authorizations (2026-09-16 to 2026-09-18) are
-in `docs/omphalos_authorizations_history.md`.
+in `docs/omphalos_authorizations_history.md`. The proposal for the next
+campaign is `docs/experiment_plan.md` (2026-11-23, revised 11-24): fresh
+runs through the KIT gateway, program fixes first. It routes each idea
+tested before to the regular pipeline, the ACE comparison or Ladon. It
+authorizes nothing; Guille launches.
 
 - Every experiment script ends in `ol.OmphalosExperiment(...).run_cli()`
   (`experiments/common/omphalos_launch.py`); use its `run --wait`, `status`
