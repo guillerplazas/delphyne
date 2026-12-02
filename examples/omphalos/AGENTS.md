@@ -90,7 +90,34 @@ Only the rules binding today. Closed campaign authorizations are in
   be checked against the canonical report (*Canonical configuration*)
   before it is cited.
 - **Promotion:** no default promotion without Guille.
-- **Ladon:** `ladon/AGENTS.md` governs all Ladon work.
+- **Ladon:** `ladon/AGENTS.md` governs all Ladon work; its results are
+  in `ladon/KEPT.md`.
+
+## Two threads, two evaluations (Guille, 2026-11-25)
+
+Ladon and ACE have distinct scopes and evaluations. Keep them apart in
+code, experiments and reports.
+
+| | Ladon | ACE |
+|---|---|---|
+| Changes | the **program**: stopping, history, checking, search, budgets | the **prompt**: a playbook's content |
+| Frozen meanwhile | templates and playbooks | the program |
+| Evaluated | one program variant against the baseline (`Job.program`) | one frozen book against the same program without it (`Job.book_file`) |
+| Own checks | firing count, exact replay, twin run | unseen problems, writing cost, compiled snippets |
+| What leaves | a switchable variant, with a card in `ladon/KEPT.md` | a frozen book with its hash |
+
+- A text that a rule of the program sends to the model is program. Learned
+  or hand-written guidance in the prompt is ACE. An idea that needs both
+  is split.
+- **One baseline for both**: the cell built by `experiments/fresh/models.py`
+  (`candidate(<model>).job`). A Ladon cell differs from it in `program`,
+  an ACE cell in its book, in nothing else. No script defines its own.
+- **Order**: each idea alone against the baseline, in its own line; then
+  merges within a line; the lines meet last (the plan's X1). A merge is
+  compared with each part (the October bundle could credit no gain).
+- **Not too strict inside the noise**: earlier gates dropped good ideas.
+  An inconclusive comparison gets more runs, by looks registered before
+  launch (`ladon/v3/verdict.py`). Unregistered runs stay forbidden.
 
 ## Agent harnesses (since 2026-09-08)
 
@@ -214,7 +241,7 @@ either.
 
 No campaign is open. Closed authorizations (2026-09-16 to 2026-09-18) are
 in `docs/omphalos_authorizations_history.md`. The proposal for the next
-campaign is `docs/experiment_plan.md` (2026-11-23, revised 11-24): fresh
+campaign is `docs/experiment_plan.md` (2026-11-23, revised 11-25): fresh
 runs through the KIT gateway, program fixes first. It routes each idea
 tested before to the regular pipeline, the ACE comparison or Ladon. It
 authorizes nothing; Guille launches.
@@ -293,6 +320,7 @@ recorded*) shows them side by side.
 - `docs/LINKS.md` — references needing further reading or verification. Add anything
   you could not fetch; Guille studies these and feeds them back.
 - `papers/` — local store for reference PDFs (see `papers/README.md`).
+- `ladon/KEPT.md` — *what did Ladon produce, and where is it?* Generated.
 - `memory/` — *what is the audited result, so I don't redo it?* One file per
   campaign or fact, indexed by `memory/MEMORY.md`; shared by both harnesses
   and symlinked from Claude Code's memory directory (`memory/README.md`).
@@ -325,8 +353,5 @@ recorded*) shows them side by side.
 
 ## Ladon
 
-Ladon work (anything in `ladon/`, any Ladon campaign) follows
-`ladon/AGENTS.md`, whose *In force* block governs there; these omphalos rules
-apply to Ladon only where that file says so. Current Ladon is v2
-(`ladon/v2/`, since 2026-09-21): one CLI for both harnesses, login-backed
-through the Codex app server.
+Ladon work follows `ladon/AGENTS.md`. Current Ladon is v3 (`ladon/v3/`,
+built 2026-11-25, probes only).

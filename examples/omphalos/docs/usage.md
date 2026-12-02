@@ -20,10 +20,11 @@ Claude Code uses the shared AGENTS files through CLAUDE symlinks. Codex reads
 `memory/MEMORY.md` at session start; `make codex-setup` installs its checked-in
 profile for `codex -p omphalos`. Both harnesses use the same commands below.
 Credentials remain in the environment, never in documentation or profiles.
-Ladon v2 is one CLI usable from both harnesses, but it depends on Codex: its
-model calls go through the Codex app-server login (a Claude provider is future
-work). The legacy Claude-only nights are retired; see
-[its instructions](../ladon/AGENTS.md).
+Ladon v3 (2026-11-25) is the same from both harnesses: the agent session
+plans, `python -m ladon.v3` judges, and runs go through the KIT gateway
+below; see [its instructions](../ladon/AGENTS.md) and
+[its README](../ladon/v3/README.md). Ladon v2, which depended on the Codex
+app-server login, and the legacy Claude-only nights are retired.
 
 ### KIT gateway (since 2026-11-20)
 
@@ -47,6 +48,20 @@ a run is unchanged; both harnesses use it the same way.
   but limited to 60 requests per minute and 2,000 per day. KIT asks to be
   told at `ki-toolbox@scc.kit.edu` before automated projects with thousands
   of calls.
+- **Where the rules are** (read 2026-12-01). The request for notice is in
+  the ZML API guide (<https://www.zml.kit.edu/downloads/KI.Toolbox_API.pdf>,
+  version 12.11.2026, *Fair-Use-Prinzip*), not in the terms of use. The
+  [terms](https://www.scc.kit.edu/dienste/ki-toolbox-termsofuse.php)
+  (11.11.2026) allow use in an examination context only with the
+  examiners' express permission, forbid personal data on cloud models,
+  and let the SCC set individual limits on heavy users. The
+  [service page](https://www.scc.kit.edu/dienste/ki-toolbox.php)
+  (16.11.2026) gives the limits of DeepSeek and GLM, per account with
+  all its keys together: 60 requests a minute and 2,000 a day; 600,000
+  tokens a minute, 6 million an hour, 50 million a day, 400 million a
+  month. Mistral has none. Not stated: whether cached input counts and
+  whether the two models share one allowance. KIT documents only
+  `/api/v1`; omphalos uses `/openai`.
 - **Checks:** `commands/prove_one_kit_luna.exec.yaml` and
   `commands/prove_one_kit_local.exec.yaml` (one problem each), and
   `python -m experiments.smoke.kit_gateway_smoke run` (five trainX problems
@@ -244,7 +259,8 @@ Launcher and runtime details (moved from `AGENTS.md`, 2026-11-17):
 | testX | Final held-out partition, closed until Guille opens it for the final experiments; agents use only the aggregate counts in `benchmarks/final_partition_summary.json` |
 | Frozen ACE challenge | 88 previously unexposed problems at registration; protected against subsequent tuning |
 | Frozen Mathd reserve | 166 reserved problems; do not expose through adaptation or diagnostics |
-| ladonX | Ladon selection only; its loop does not run testX |
+| ladonX | Selection by the legacy Ladon and one ACE confirmation; since the plan of 23 November part of the check panel with validationX |
+| fit_design, fit_screen | The 200 Fit problems (trainX, adapt_pool, the original 60) dealt once into two halves for Ladon v3: the planner reads attempts of fit_design only (`ladon/v3/panels.py`) |
 
 The frozen challenge manifest also identifies 32 Terra comparator problems.
 Keep whole theorem families together. Demonstration/training solutions must

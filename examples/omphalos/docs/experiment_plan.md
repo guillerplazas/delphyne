@@ -1,4 +1,4 @@
-# Experiment plan (proposal of 2026-11-23, revised 2026-11-24)
+# Experiment plan (proposal of 2026-11-23, revised 2026-11-25)
 
 **Status: proposal. Nothing in it has been run and nothing is authorized.**
 Guille decides what is launched and when. This file is the working plan for
@@ -28,6 +28,14 @@ every parameter this file does not restate.
 7. Since 24 Nov: the experiments of July to October, their outputs and
    their reports lie in `obsolete/` (`obsolete/README.md`). They are
    evidence and planning figures, never a control.
+
+8. Since 25 Nov: Ladon is rebuilt as v3 (`ladon/v3/README.md`) and L1
+   is specified (section 6). The three free models can now run: a zero
+   price no longer stops the ledger, and a timeout of a free model no
+   longer stops a campaign (section 2, P7). Ladon and ACE are kept apart
+   as program and prompt, each idea is tested alone before any merge,
+   and an idea inside the noise gets more runs by registered looks
+   (`AGENTS.md`, *Two threads, two evaluations*).
 
 **Reading order for an agent.** Section 1 for the rules, section 6 for the
 experiment you were asked about, section 8 before launching anything.
@@ -63,7 +71,7 @@ are in `obsolete/`.
 | One fixed limit per attempt (32 requests). Lower limits are read by exact replay of the recorded attempt. | Configurations were compared across different dollar limits. |
 | The control runs in the same session as its treatments, with attempts interleaved. No earlier run is reused as a control. | Controls from other weeks were compared with new runs. The billing party, the rates and now the programs differ. |
 | Program fixes go to every configuration. | A parser repair was confounded with the ACE roles (mechanisms campaign). |
-| The number of draws is fixed before launch. | Seeds must never be added to cross a threshold. |
+| The draws are fixed before launch: one number, or a schedule of looks with the test level divided among them (`ladon/v3/verdict.py`). A look that was not registered is never added. | Seeds must never be added to cross a threshold. Since 25 Nov a schedule is allowed, because single fixed looks inside the noise dropped ideas that deserved more runs. |
 | A failed platform call stays in the denominator as unsolved and is flagged. No verdict on missing attempts. | Local models time out. Dropping those attempts would flatter them. |
 | Every proof is re-checked outside the run. An attempt counts as solved only if that check passes. | Until 28 Sept the online checker accepted `Abort. Goal True.`. The audit's re-check never read the assumptions it printed. |
 | The recorded cost is compared with the bill before a campaign. | `gpt-5.4` was billed 1.75× too cheap for months. KIT's cache-write surcharge is not in the recorded price. |
@@ -100,9 +108,10 @@ them.
 | P4 | A reply cut off inside its last block makes the parser return text that is not the proof. Feedback has no size bound. | `runtime/proof_blocks.py`; `bounded` in the solver | built |
 | P5 | A proof refused for a forbidden command is reported as "Failed to start session". Bridge parity was not re-run after 28 Sept. | Label `refused` with a plain message, in the fresh solver only; parity re-run | built |
 | P6 | The recorded price has three rates; KIT charges 25% more for cache writes and more above a context size. | `kit_gateway_cost` and `KIT_GATEWAY_SURCHARGES` in `runtime/model_registry.py`; the matrix carries both costs | built |
-| P7 | GLM times out at 600 s; DeepSeek returns up to 436 parallel tool calls. | `parallel_tool_calls`, `max_tool_calls` and `request_timeout` on `CampaignResponsesModel`; a daily request quota per cell | built, untried on the gateway |
+| P7 | GLM times out at 600 s; DeepSeek returns up to 436 parallel tool calls. A zero price made the ledger refuse the first request of a free model, and one timeout or rate-limit answer stopped the whole campaign (found 25 Nov by reading the code). | `parallel_tool_calls`, `max_tool_calls` and `request_timeout` on `CampaignResponsesModel`; a daily request quota per cell. Since 25 Nov: a free request reserves nothing and is repeated when the gateway is busy (`busy_retries`); a cell stopped by the quota is deferred, not failed (`<batch> retry-deferred`); Mistral has its price entry | built, untried on the gateway |
 | P8 | No tool builds the matrix or scores a sequence. | `tools/analysis/matrix.py`, `tools/analysis/cascade.py`, `experiments/fresh/records.py` | built |
 | P9 | ACE: no lesson is ever compiled. | Part of V1, not of the baseline | not built; see below |
+| P10 | Found by the platform check of 25 Nov. KIT's Mistral server refuses tool-call ids that are not nine letters or digits. Mistral calls the tool Delphyne's translation invents to carry feedback, and the attempt crashed. A reply cut off at the output limit while the model was still reasoning ended the attempt without a word (two of five GLM attempts). | `alnum9_call_ids` (Mistral only) in `runtime/campaign_budget.py`; `without_feedback_calls` in the solver; `reasoning_only_cut_off` with `NO_ANSWER` in `runtime/proof_blocks.py`: the turn is rejected and the model is told. The last two go to every configuration | built, run on the gateway |
 
 What was measured while building them (recorded trainX and validationX
 attempts only):
@@ -198,7 +207,9 @@ Limits and conditions:
   they accept the Responses API and a reasoning setting is unknown until Q0.
 
 A zero price makes a dollar limit inert. Free models are bounded by the 32
-requests alone.
+requests alone. For the same reason their billed cost cannot rank two
+programs: Ladon prices their tokens at the baseline model's KIT tariff,
+with the cache simulated from the conversation (`ladon/v3/tariff.py`).
 
 ## 4. Problems and partitions
 
@@ -253,6 +264,13 @@ Reasons:
 
 Agents never open testX or the challenge file (`AGENTS.md`, *In force*).
 T1's script takes its problem list as a path that Guille supplies.
+
+**Ladon's use of the Fit role (25 Nov).** Ladon searches on all 200 Fit
+problems, dealt once into two halves of 100 (`ladon/v3/panels.py`):
+`fit_design`, whose attempts the planner reads, and `fit_screen`, where
+candidates are screened and the planner gets totals only. The original
+`test` list lies whole in `fit_screen`, so its failures are still never
+mined. Check stays blind to the planner.
 
 ## 5. What the designs can detect
 
@@ -486,37 +504,77 @@ session; otherwise with its own interleaved control.
 
 ### L1 — Ladon over the ideas that showed nothing by hand
 
-- **In.** The ideas routed to Ladon in *Ideas already tested*, as hints.
-- **Bar.** Ladon may also propose a variant of an idea of the regular
-  pipeline (another reset trigger, another stop rule). It is kept only if
-  it beats the hand-specified version.
-- **Out.** At most three kept candidates, with a step curve of the
-  search. Each is then tested alone against the baseline on Check,
-  80 × 3, with an interleaved control: $6.7 for the control and for each
-  candidate, so $27 reserved.
-- **Conditions any Ladon run meets**, each from a fault of the September
-  runs (`memory/ladon-and-fresh-runs.md`):
-  - It modifies this plan's baseline (`fresh_solver`, proofs as written).
-    Ladon v2 ran the completion program.
-  - A keep-or-discard decision rests on replay of recorded attempts, or
-    on a screen whose detectable difference is stated. Screens of 8 to 16
-    problems decided inside the noise: unchanged controls moved from 5 to
-    7 proofs of 8.
-  - How often the change fires is counted first.
-  - It searches on trainX records only. Every cost is known.
-- **Not decided here.** How the loop runs, on which provider, and what
-  the search itself costs. Guille sets this when he rebuilds Ladon.
+Specified on 25 Nov; `ladon/v3/README.md` has the design and
+`ladon/AGENTS.md` the rules. Registered and not launched:
+`experiments/fresh/l0_calibration.py`, `l1_search.py`,
+`l1_independent.py`.
+
+- **In.** The ideas routed to Ladon in *Ideas already tested*, listed
+  with their old records in `ladon/v3/ideas.tsv`.
+- **Scope.** Ladon changes the program, never the prompt. A candidate is
+  a program variant: the baseline cell with one field set
+  (`experiments/fresh/programs.py`).
+- **Who does what.** An agent session plans and writes the variant. Code
+  the planner cannot edit judges it (`python -m ladon.v3`). Runs go
+  through the KIT gateway.
+- **Models.** GLM-5.3 Flash at reasoning effort low carries the
+  baseline records, the screens and I1 (decided 30 Nov on L0's probes;
+  until then Mistral Small 4, which proved 6 of 40 problems). DeepSeek
+  shares KIT's 2,000 requests a day with it and replicates only the
+  ideas that left Ladon. Luna is the paid transfer check.
+- **Cost.** Tokens at Luna's KIT tariff with a simulated cache; proofs
+  beside it.
+- **Calibration first** (L0). The baseline on fit_design, fit_screen and
+  check, four draws. The judge is run on the baseline against itself: it
+  gives the proof band and the detectable difference of every later
+  comparison, and it must keep its level. A positive control (a stop at
+  16 requests, by replay and live) checks that the replay predicts a
+  live stop.
+- **Inside the search.**
+  - G0, no request: the files that measure are unchanged; on scripted
+    conversations the variant is the baseline wherever its mechanism
+    does not act; the mechanism acts on recorded baseline attempts (zero
+    stops the candidate); for a variant that only ends attempts
+    earlier, the exact replay.
+  - G1, the screen on fit_screen: a live comparison with an interleaved
+    control, or the exact replay for a variant that only ends attempts.
+- **Reading.** Looks at 2, 4 and 8 draws per arm, the level divided
+  among them. Outcomes: supported, promising, unclear, no effect shown,
+  harmful. Promising or unclear: the next look. Supported, or still
+  promising at the last look: the idea leaves Ladon. Only harmful
+  closes it.
+- **Outside the search**, by `l1_independent.py`, on Check:
+  - I1: each idea that left, **alone** against the baseline. The I1
+    comparisons of a model are one family (Holm).
+  - I2: the same on DeepSeek (replication, reported per model; since
+    30 Nov GLM is the workhorse and Mistral judges nothing)
+    and on Luna (transfer; $6.7 for the control and for each candidate
+    at three draws, so the $27 reserve covers three candidates).
+  - I3: Ladon's ideas merged with each other, against the baseline and
+    against each part.
+- **Bar for a variant of the regular pipeline** (another reset trigger,
+  another stop rule): kept only if it beats the hand-specified version.
+- **Size.** At most 12 candidates through G0 and 6 live screens. The
+  search ends there.
+- **Out.** `ladon/KEPT.md`: one card per idea that left, with its switch
+  and its figures; the step curve (`python -m ladon.v3 curve`).
 - **Then.**
-  - A candidate that saves with p < 0.10 on Check and loses no proofs
-    outside the band goes to X1.
-  - No candidate kept: reported as such, with the step curve. The
-    regular pipeline's results stand without it.
+  - An idea supported or promising after I1 and I2 goes to X1, with its
+    outcome word.
+  - No idea left: reported as such, with the step curve. The regular
+    pipeline's results stand without it.
+- **What the design can and cannot see.** A live screen of 100 problems
+  finds a cost difference of roughly 15 to 20%; the calibration replaces
+  this figure. The old savings were 5 to 10%. Those are visible only by
+  exact replay, or on T1 with four draws.
 
 ### X1 — Merge
 
 Everything kept by W2 (regular pipeline and ACE) and by L1, together, on
 Check, 80 × 3, with the control and each part in the same session. Read
-against each part, not only the baseline.
+against each part, not only the baseline. It runs last: after every part
+was tested alone in its own line (W2 for the regular pipeline and ACE,
+I1 to I3 for Ladon).
 
 ### T1 — Confirmation
 
@@ -549,13 +607,17 @@ against each part, not only the baseline.
 3. Whether `gpt-6-luna` replaces `gpt-5.6-luna` as the reference model
    after E1. The prompts were tuned on `gpt-5.6-luna`.
 4. The cost unit for free models in E2: billed dollars first, as proposed,
-   or a list price.
+   or a list price. For Ladon it is decided (25 Nov): tokens at Luna's
+   KIT tariff with a simulated cache.
 5. Counting the 88 once-run problems in T1.
 6. Stdlib changes, if P7 cannot be done locally.
 7. From round 4 and still open: the V1 teacher. H1 runs as a plain
    drop; a drop with notes is an idea for Ladon.
-8. How Ladon runs from now on (L1): Guille rebuilds it in a separate
-   session.
+8. Decided 25 Nov: how Ladon runs (L1, section 6). Decided 30 Nov: the
+   workhorse is GLM at effort low. Open: the notice to KIT before L0's
+   remaining batches (up to 39,040 requests), with two questions, whether
+   cached tokens count against the limits and whether the limits are per
+   model or per account.
 
 ## 8. Before launching anything
 
@@ -589,4 +651,9 @@ against each part, not only the baseline.
   `stop_rule_replay.py`, `budget_ablation.py`, `noise_floor.py`.
 - Launcher: `experiments/common/omphalos_launch.py`. Ledger:
   `runtime/campaign_budget.py`.
+- Ladon v3: `ladon/v3/` (`README.md`, `PROGRAM.md`), program variants
+  in `experiments/fresh/programs.py`, the campaigns
+  `experiments/fresh/l0_calibration.py`, `l1_search.py`,
+  `l1_independent.py`, results in `ladon/KEPT.md`. Tests:
+  `tests/test_ladon_v3.py`.
 - Models, prices and surcharges: `runtime/model_registry.py`.

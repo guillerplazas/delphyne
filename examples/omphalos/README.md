@@ -92,6 +92,7 @@ gitignored.
 | [docs/thesis_decisions.md](docs/thesis_decisions.md) (local) | What does the thesis argue, on which evidence? | Thesis-level decisions and their evidence boundary | The campaign diary |
 | `report/`, `obsolete/report/`, `docs/*_report.md`, campaign READMEs | Where is the full evidence? | Complete results, denominators, costs | — |
 | [obsolete/](obsolete/README.md) | What was run before November 2026? | Scripts, outputs, campaigns and reports of the old experiments | Controls for fresh runs |
+| [ladon/KEPT.md](ladon/KEPT.md) | Which program changes did Ladon produce, and where are they? | One card per idea that left Ladon: its switch, its file, its figures at each step; one line per idea judged and not kept. Generated from `ladon/v3/log.tsv` | Ideas of ACE (frozen books); rules (`ladon/AGENTS.md`) |
 | [docs/experiment_plan.md](docs/experiment_plan.md) | What is proposed to run next? | Experiments, panels, models, cost, how each result is read; program fixes that come first | Results, authorizations |
 | `AGENTS.md` (each scope) | What must an agent do now? | Rules in force, present tense | History (moved to the authorization histories) |
 | [archive/](archive/) | What did a file say before curation? | Uncurated originals, such as `archive/progress-08-09.md` | — |
