@@ -1,5 +1,10 @@
 # Ladon v2
 
+**Retired on 2026-11-25.** Current Ladon is [v3](../v3/README.md). This
+package ran the completion agent through the Codex login and cannot run
+the baseline of the experiment plan (`../../memory/ladon-and-fresh-runs.md`).
+Its code and records stay as they were; nothing new imports them.
+
 Ladon proposes bounded Omphalos changes, runs isolated paired experiments,
 and retains patches and evidence for review. Codex and Claude Code use the
 same commands. Neither harness owns the loop. Main-checkout commits and

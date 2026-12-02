@@ -71,6 +71,8 @@ test-unit:
 	$(GUARD) pytest -q tests/test_matrix_cascade.py tests/test_proof_blocks.py
 	$(GUARD) pytest -q tests/test_fresh_solver.py tests/test_fresh_campaign.py
 	$(GUARD) pytest -q tests/test_fresh_recheck.py
+	$(GUARD) pytest -q tests/test_ladon_v3.py
+	$(GUARD) ladon.v3.panels --check
 	$(GUARD) pytest -q tests/test_obsolete.py
 
 # testX and the protected challenge stay closed: run ONLY when Guille

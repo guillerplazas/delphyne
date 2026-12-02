@@ -1,7 +1,9 @@
 # Ladon — the overnight improvement loop
 
-**Historical implementation, retired 2026-09-21.** New work uses
-[Ladon v2](v2/README.md), shared by Codex and Claude Code. The old launch,
+**Historical implementation, retired 2026-09-21.** Current Ladon is
+[v3](v3/README.md) (2026-11-25); what it produced is in
+[KEPT.md](KEPT.md). [Ladon v2](v2/README.md) followed this loop and is
+retired too. The old launch,
 resume, partition and sweep commands below are disabled. Existing verdicts,
 commits and evidence retain their original meaning; they are not v2 results.
 See the [audit](../docs/ladon_v2_audit.md) and
