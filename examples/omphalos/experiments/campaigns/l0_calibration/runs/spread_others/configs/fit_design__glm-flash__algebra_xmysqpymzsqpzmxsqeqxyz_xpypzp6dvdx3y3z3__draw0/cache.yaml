@@ -1,0 +1,2219 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3 :
+              forall (x y z : Z),
+              (Z.pow (x - y) 2) + (Z.pow (y - z) 2) + (Z.pow (z - x) 2) = x * y * z ->
+              Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+            ```
+
+            ## Informal statement
+
+            Let x, y, and z be integers. If $(x-y)^2 + (y-z)^2 + (z-x)^2 = xyz$, then $(x+y+z+6)$
+               divides $(x^3 + y^3 + z^3)$.
+
+            ## Informal proof sketch
+
+            We have $x^3 + y^3 + z^3 - 3xyz = (x+y+z)(x^2+y^2+z^2-xy-xz-yz) =
+               \frac{1}{2}(x+y+z)\left((x-y)^2+(y-z)^2+(z-x)^2\right)$.
+               Using the hypothesis,  $x^3 + y^3 + z^3 - 3xyz = \frac{xyz}{2}(x+y+z)$. Thus, $x^3 +
+               y^3 + z^3 = \frac{(x+y+z+6)(xyz)}{2}$.
+               Finally, since $xyz = (x-y)^2 + (y-z)^2 + (z-x)^2 = 2(x^2+y^2+z^2-xy-xz-yz)$: so
+               $xyz=2k$ for some integer $k$ and we have $x^3 + y^3 + z^3 = k(x+y+z+6)$, which
+               completes the proof.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: I'll verify my planned approach (nia expanding constant powers, ring handling `Z.pow`)
+          in the REPL before writing the proof.
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split;
+                nia. Qed.'
+          - name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x
+                * y * z -> exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z - x*y
+                - y*z - z*x). nia. Qed.'
+          - name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z))
+                = (x + y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring. Qed.'
+          - name: SearchRocq
+            args:
+              command: About Z.divide.
+        finish_reason: tool_calls
+        reasoning_content: "We need to prove: given $(x-y)^2 + (y-z)^2 + (z-x)^2 = xyz$, show $x+y+z+6\
+          \ \\mid x^3+y^3+z^3$.\n\nStrategy: Show $x^3+y^3+z^3 = (x+y+z+6) \\cdot \\frac{xyz}{2}$ where\
+          \ $xyz$ is even.\n\nFirst, show $xyz$ is even. Note $(x-y)^2+(y-z)^2+(z-x)^2 = 2(x^2+y^2+z^2-xy-xz-yz)$,\
+          \ so $xyz$ is even. Actually let's think: parity. $(x-y)^2 \\equiv x-y \\pmod 2$, similarly.\
+          \ So $xyz \\equiv (x-y)+(y-z)+(z-x) = 0 \\pmod 2$. So $xyz$ is even. \n\nAlternative: just prove\
+          \ $2 \\mid xyz$ directly via case analysis on parities of x, y, z (8 cases; in each case check\
+          \ parity of both sides). If all of x,y,z odd, LHS $(x-y)^2+(y-z)^2+(z-x)^2$ is even (each difference\
+          \ even), RHS $xyz$ odd — contradiction. If at least one even, then $xyz$ even. So actually we\
+          \ need: at least one of x, y, z is even, OR all odd leads to contradiction with hypothesis.\
+          \ So case on parities: in cases where some variable even, done. In the all-odd case, hypothesis\
+          \ gives even = odd, contradiction.\n\nThen show $x^3+y^3+z^3 - 3xyz = \\frac{xyz}{2}(x+y+z)$,\
+          \ i.e., $2(x^3+y^3+z^3) = xyz(x+y+z) + 6xyz$... wait let's compute.\n\nKey identity: $x^3+y^3+z^3\
+          \ - 3xyz = (x+y+z)(x^2+y^2+z^2 - xy - yz - zx)$.\n\nAnd $(x-y)^2+(y-z)^2+(z-x)^2 = 2(x^2+y^2+z^2\
+          \ - xy - yz - zx)$.\n\nSo with hypothesis: $2(x^3+y^3+z^3 - 3xyz) = (x+y+z) \\cdot xyz$.\n\n\
+          Then $x^3+y^3+z^3 = 3xyz + \\frac{xyz(x+y+z)}{2} = \\frac{xyz}{2}(x+y+z+6)$.\n\nSince $xyz/2\
+          \ = k$ integer, $x^3+y^3+z^3 = k(x+y+z+6)$.\n\nNow how to do this in Rocq with Z arithmetic.\
+          \ The plan:\n\n1. `intros x y z H.`\n2. Prove `Hex : exists k, xyz = 2*k` (evenness).\n3. Prove\
+          \ algebraic identity `Hid : 2*(x^3+y^3+z^3) = (x+y+z)*xyz + 6*xyz`. Hmm, wait: $2(x^3+y^3+z^3)\
+          \ = xyz(x+y+z) + 6xyz$. Then $x^3+y^3+z^3 = k(x+y+z+6)$ where $xyz = 2k$: $2(x^3+y^3+z^3) =\
+          \ 2k(x+y+z) + 12k$, so $x^3+y^3+z^3 = k(x+y+z+6)$. Yes.\n\nCheck the identity: is $2(x^3+y^3+z^3)\
+          \ - xyz(x+y+z) - 6xyz = 0$ given hypothesis? We have $2(x^3+y^3+z^3) - 6xyz = (x+y+z) \\cdot\
+          \ [(x-y)^2+(y-z)^2+(z-x)^2]$. And hypothesis says that square sum equals $xyz$. So $2(x^3+y^3+z^3)\
+          \ - 6xyz = (x+y+z) \\cdot xyz$, i.e., $2(x^3+y^3+z^3) = xyz(x+y+z) + 6xyz$. Yes.\n\nTo prove\
+          \ this identity in Rocq: assert `Hsq : 2*(x^3+y^3+z^3-3*xyz) = (x+y+z)*((x-y)^2+(y-z)^2+(z-x)^2)`\
+          \ — this should follow by `ring`. Then rewrite the hypothesis inside.\n\nActually `ring` should\
+          \ handle polynomial identities with Z.pow. The hypothesis is `(Z.pow (x-y) 2) + ... = x*y*z`.\
+          \ So:\n\n```\nassert (Hsq : 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x*y*z))\n        \
+          \      = (x + y + z) * ((Z.pow (x-y) 2) + (Z.pow (y-z) 2) + (Z.pow (z-x) 2))).\n{ ring. }\n\
+          ```\n\nHmm, ring with Z.pow? `ring` handles `Z.pow x 2` as... Actually `ring` treats `Z.pow\
+          \ x 2` as an opaque term? No — `Z.pow` is not directly a ring operation, but `ring` normalizes\
+          \ `Z.pow x 2`? In Coq, `ring` on Z handles constants and `Z.pow`? I believe `ring` can handle\
+          \ `x ^ 2` via... Actually Z's ring setup: `Zring` includes `pow`? The ring tactic for Z supports\
+          \ `Z.pow`? I recall `ring` works with `^` for nat and Z since power is a morphism... Hmm. For\
+          \ nat, `ring` does handle `^`? I think `ring` treats `x^2` as `pow x 2` which is not a ring\
+          \ operation, so it's treated as an atom — but then `x*x` vs `x^2` wouldn't equate. Actually,\
+          \ I remember `ring` in Coq does normalize `Z.pow`... Let me think. The `ring` tactic uses `Ring`\
+          \ module with abstract ring structures. There is a \"pow\" morphism in some ring structures\
+          \ (semi-rings support power). Actually yes, nat and Z rings declare `pow` as part of the ring\
+          \ morphism operations (Ring_polynom has Ppow). Indeed `ring` handles `x^2 = x*x` — I'm fairly\
+          \ confident `ring` normalizes constant powers. Hmm, for nat: `Goal forall n, n^2 = n*n. ring.`\
+          \ — I believe that works. For Z similarly. Actually I recall `ring` failing on `x^(m+n)` but\
+          \ handling `x^2` fine since 2 is a constant.\n\nTo be safe, I could expand powers manually using\
+          \ `Z.pow_1`, `Z.pow_succ_r` or just use `replace`. Alternatively, state the identity with explicit\
+          \ expansions and prove by `ring` after rewriting `Z.pow x 3` etc. Simpler: first `rewrite Z.pow_1`...\
+          \ messy.\n\nAlternative safe approach: replace each `Z.pow t 2` with `t*t` and `Z.pow t 3` with\
+          \ `t*t*t` using `Z.pow_2`? There are lemmas: `Z.pow_2 : forall n, n^2 = n*n`? Hmm, `Z.pow_2`\
+          \ might not exist; there's `Z.pow_2_alt`? Let me search. In ZArith, there are `Z.pow_add_r`,\
+          \ `Z.pow_succ_r`, `Z.pow_1_r`, `Z.pow_0_r`. `Z.pow_succ_r : 0 <= n -> a ^ Z.succ n = a * a ^\
+          \ n`. For exponent 2 = Z.succ 1: `a^2 = a * a^1 = a * a`. \n\nSimplest: use `repeat rewrite\
+          \ Z.pow_succ_r'`? Hmm. Actually there's `Z.pow_2` maybe not. I could do:\n\n```\nassert (E1\
+          \ : Z.pow x 3 = x*x*x) by (rewrite Z.pow_succ_r by lia; rewrite Z.pow_1_r; lia).\n```\n\nHmm\
+          \ `Z.pow_succ_r` requires `0 <= n` where n is exponent. `Z.pow_succ_r : forall a b, 0 <= b ->\
+          \ a ^ Z.succ b = a * a ^ b`. So `Z.pow x 3 = Z.succ 2`... need to rewrite `3` as `Z.succ 2`.\
+          \ That's annoying but doable with `change (Z.pow x 3) with (Z.pow x (Z.succ 2))`? Actually `Z.pow\
+          \ x 3` is literally `Z.pow x 3` where 3 is `Zpos (xI xH)`... and `Z.succ 2 = 3` definitionally?\
+          \ `Z.succ 2 = 2 + 1`. In binary: 2 = `Zpos xH0`? Actually `Z.pos 2` where 2 = `xO xH` (pos 2\
+          \ = xO xH). `Z.succ (Zpos (xO xH)) = Zpos (xI xH)`? succ of xO p = xI p. And 3 = xI xH. So yes,\
+          \ `Z.succ 2` reduces to `3` definitionally. And `Z.pow x 2` where 2 = `Zpos (xO xH)`... `Z.pow\
+          \ x 2 = Z.pow_pos x (xO xH)`... reduces to `x * x`? `Z.pow_pos x (xO p) = x * Z.pow_pos x p`?\
+          \ Let me recall: `Z.pow_pos z p = z ^ p` computed... `Pos.pow` : `Pos.pow x (xO p) = Pos.pow\
+          \ (x*x) p`? Actually `Pos.pow x p` defined as: `p = xI q -> x * pow x q`? Hmm the definition:\
+          \ `Pos.pow x p := match p with xI q => x * Pos.pow x q | xO q => Pos.pow (Pos.pow x q)? ...`\
+          \ Not sure. But `change` with definitional equality might not work directly.\n\nBetter approach:\
+          \ search for the right lemmas. There's `Nat.pow` with `Nat.pow_2`? Not sure exists.\n\nActually\
+          \ simplest robust approach: prove the needed power rewrites as asserts with `ring` after unfolding.\
+          \ Hmm.\n\nAlternative: use `nia`? nia works on Z and handles nonlinear integer arithmetic including\
+          \ `^`? nia treats `^` as opaque too I think.\n\nLet me think about what's most reliable: \n\n\
+          ```\nassert (Hp : forall t : Z, Z.pow t 2 = t * t /\\ Z.pow t 3 = t * t * t).\n```\n\nProof:\
+          \ `intros t; split.` For `Z.pow t 2 = t*t`: `rewrite <- Z.pow_add_r by lia. rewrite Z.pow_1_r.\
+          \ reflexivity.`? Hmm `Z.pow_add_r : 0 <= n -> 0 <= m -> a^(n+m) = a^n * a^m`. `t^2 = t^(1+1)`.\
+          \ `rewrite <- (Z.pow_1_r t) at 1`? Getting complicated. Simpler: `Z.pow_2`? Let me just search\
+          \ in the REPL. I can use SearchRocq to check lemma names. Good idea since I have tool access.\n\
+          \nAlso need evenness of xyz. Proof: use hypothesis with parity. Cases on parities of x, y, z:\
+          \ 8 cases. Use `destruct (Z.even x) eqn:Ex` etc. and `Z.even_spec`, or use `Zmod` analysis.\
+          \ Alternatively derive from the hypothesis directly:\n\nHypothesis: $(x-y)^2+(y-z)^2+(z-x)^2\
+          \ = xyz$.\n\nModulo 2: each square ≡ the number itself mod 2. So LHS ≡ (x-y)+(y-z)+(z-x) = 0\
+          \ mod 2. So xyz even.\n\nIn Coq: could do `Zeven` reasoning. Simplest brute force: \n\n```\n\
+          assert (Hev : Z.even (x*y*z)).\n```\n\nProof via contradiction otherwise: use `Z.even_dec`?\
+          \ Hmm. Alternative: use `Z.Even` destructuring: destruct x as even/odd, similarly y, z — 8 cases;\
+          \ in each, hypothesis becomes a concrete parity statement; in all-odd case, derive False via\
+          \ lia (since squares of even differences are even...). Hmm, lia doesn't know parity directly,\
+          \ but if we destruct using `Z.Even x` as `exists k, x = 2*k` style, then everything is expressible\
+          \ linearly and lia can compute parity? Squares are nonlinear though: $(x-y)^2$ with $x = 2a+1,\
+          \ y = 2b+1$: $x - y = 2(a-b)$, so $(x-y)^2 = 4(a-b)^2$ — nonlinear, lia fails. nia might handle:\
+          \ nia knows $(2(a-b))^2 = 4(a-b)^2$? nia does handle multiplication of variables... it treats\
+          \ `Z.pow t 2` as atom though. Hmm, but if we rewrite `Z.pow (x-y) 2` as `(x-y)*(x-y)` then nia\
+          \ could handle? nia does multiplication of linear forms to some degree. With $x = 2a+1$ substituted,\
+          \ goal becomes about $(2a+1)*(2a+1)$ etc. nia normalizes products of linear terms — I think\
+          \ nia can prove `even` facts like `(2a)*(2a) + ... = odd product` being contradictory? Actually\
+          \ nia works over ordered integral domains with monomial normalization. It could work but risky.\n\
+          \nCleaner approach for evenness: use `Z.mod` reasoning. Let me think of a slicker way.\n\nApproach:\
+          \ prove `2 | x*y*z` by showing hypothesis implies `Z.even (x*y*z)`:\n\n`assert (H2 : Z.odd (x*y*z)\
+          \ -> ...)`. Hmm.\n\nAlternative cleaner: note LHS = $2(x^2+y^2+z^2-xy-yz-zx)$. Prove by ring:\
+          \ `(x-y)^2+(y-z)^2+(z-x)^2 = 2*(x*x+y*y+z*z - x*y - y*z - z*x)`. Then hypothesis gives $xyz\
+          \ = 2(\\ldots)$, directly giving evenness with witness! That's exactly the sketch: $xyz = 2k$\
+          \ with $k = x^2+y^2+z^2-xy-yz-zx$. \n\nSo:\n```\nassert (Hsplit : (x-y)*(x-y) + (y-z)*(y-z)\
+          \ + (z-x)*(z-x) = 2*(x*x + y*y + z*z - x*y - y*z - z*x)) by ring.\n```\nWait, need hypothesis\
+          \ rewritten in terms of `*` products rather than `Z.pow`. First establish power rewrites, rewrite\
+          \ H, then use ring fact.\n\nThen `destruct Hsplit as [k Hk]` where `Hk : x*y*z = 2*k`.\n\nThen\
+          \ main identity: \n```\nassert (Hid : 2 * (x*x*x + y*y*y + z*z*z - 3*(x*y*z)) = (x+y+z) * ((x-y)*(x-y)\
+          \ + (y-z)*(y-z) + (z-x)*(z-x))) by ring.\n```\nCheck: $(x+y+z)((x-y)^2+(y-z)^2+(z-x)^2)$. Let\
+          \ me verify with x=1,y=0,z=0: LHS: 2*(1-0) = 2. RHS: (1)*((1)+(0)+(1)) = 2. ✓.\n\nThen rewrite\
+          \ hypothesis into Hid: `rewrite <- H in Hid.` — H : pow-sum = xyz. Then Hid : $2(x^3+y^3+z^3\
+          \ - 3xyz) = (x+y+z)\\cdot xyz$.\n\nWith $xyz = 2k$: Hid becomes $2(x^3+y^3+z^3) - 6\\cdot 2k$...\
+          \ let's just compute: $2(x^3+y^3+z^3) = (x+y+z)\\cdot 2k + 6 \\cdot 2k$? Wait Hid after rewriting:\
+          \ $2(x^3+y^3+z^3) - 3\\cdot 2 \\cdot (x y z)$... careful: Hid LHS is `2 * (x*x*x + y*y*y + z*z*z\
+          \ - 3*(x*y*z))`. Rewriting H (which says pow-sum = x*y*z) backwards: Hid RHS has the pow-sum\
+          \ term; `rewrite <- H in Hid` replaces `x*y*z` with pow-sum everywhere in Hid, including the\
+          \ `3*(x*y*z)` term on the LHS! That's bad. Instead: `rewrite H in Hid` — H : powsum = xyz, rewriting\
+          \ H in Hid replaces powsum with xyz on RHS: Hid becomes `2*(x^3+y^3+z^3 - 3*xyz) = (x+y+z)*xyz`.\
+          \ Good, use `rewrite H in Hid` (forward direction).\n\nThen `rewrite Hk in Hid`: `Hk : x*y*z\
+          \ = 2*k`, Hid becomes `2*(x^3+y^3+z^3 - 3*(2*k)) = (x+y+z)*(2*k)`. Then derive `x*x*x + y*y*y\
+          \ + z*z*z = k*(x+y+z+6)` by ring: LHS of goal... Actually then:\n\nGoal: `Z.divide (x+y+z+6)\
+          \ (x^3+y^3+z^3)`, i.e., `exists q, x^3+y^3+z^3 = q * (x+y+z+6)`. Provide `exists k`. Then need\
+          \ `(x*x*x + y*y*y + z*z*z) = k*(x+y+z+6)`, following linearly from Hid. After rewriting Hk in\
+          \ Hid and dividing... `ring` can't divide. But we can use nia? From Hid: $2S - 6\\cdot 2k =\
+          \ 2k \\cdot P$ where $S = x^3+y^3+z^3$, $P = x+y+z$. Then $2S = 2kP + 12k$, $S = kP + 6k = k(P+6)$.\
+          \ nia should get this: from Hid `2*S - 6*(2*k) = (2*k)*P` conclude `S = k*(P+6)`. That's linear\
+          \ after expansion... but products like `k*P` — nia handles multiplication of variables? nia\
+          \ does handle it since it's nonlinear integer arithmetic; goal `S = k*P + 6*k` given hypothesis\
+          \ with `2*k*P`. Hmm, these are products of variables; nia's monomial normalization should handle.\
+          \ Alternatively do it manually with `nia` or via `lia` after smart rewriting.\n\nManual: from\
+          \ Hid: `2*(x*x*x+y*y*y+z*z*z) = (x+y+z)*(2*k) + 6*(2*k)`. Then `Z.mul_cancel_l`? Or: rewrite\
+          \ `(x+y+z)*(2*k)` as `2*((x+y+z)*k)` and `6*(2*k)` as `2*(6*k)`, then Hid: `2*S = 2*((x+y+z)*k\
+          \ + 6*k)`. Then `Z.mult_cancel_l` with `0 < 2`: `S = (x+y+z)*k + 6*k`. Then goal `S = k*(x+y+z+6)`\
+          \ — by ring.\n\nLet me write it:\n\n```\nintros x y z H.\nassert (Hx2 : Z.pow x 2 = x * x) by\
+          \ (ring_simplify? ...)\n```\n\nHmm, the power rewriting. Let me handle `Z.pow` carefully. Options:\n\
+          - `Z.pow_2`? Let me check: I'm not sure it exists. There are `Z.pow_0_r`, `Z.pow_1_r`, `Z.pow_2_r`?\
+          \ Hmm. Actually I recall in ZArith there is `Z.pow_2` no... In `Nat`, there's `Nat.pow_0_r`\
+          \ etc. Let me just search with the tool.\n\nPlan: first SearchRocq for `Z.pow` lemmas about\
+          \ squaring: `Search (Z.pow _ 2).` and `Search (Z.pow _ 3).`.\n\nAlso need to double-check `ring`\
+          \ handles `Z.pow` atoms: if `ring` treats `Z.pow t 2` as atom, then `Z.pow x 3 = x*x*x` needs\
+          \ proof via lemma chain.\n\nAlso `Z.divide` definition: `Z.divide a b := exists c, b = a * c`?\
+          \ Actually `Z.divide n m := exists p, m = n * p`. So goal `Z.divide (x+y+z+6) (S)` unfolds to\
+          \ `exists q, S = (x+y+z+6) * q`. `exists k` then need `S = (x+y+z+6)*k`. `unfold Z.divide` or\
+          \ `apply Z.divide_exists`? Just `intros`/`exists` after `unfold`. Actually `Z.divide` might\
+          \ be defined with `Z.divide` notation `a | b`. `exists k; ring`? We need equality proven from\
+          \ Hid. Let me think about the exact tactic chain.\n\nLet me draft:\n\n```\nintros x y z H.\n\
+          (* power expansions *)\nassert (E2 : forall t : Z, Z.pow t 2 = t * t).\n{ intros t. rewrite\
+          \ <- Z.pow_1_r at 1? ... }\n```\n\nHmm. Let me instead search first. I'll do SearchRocq queries:\
+          \ \n- `Search Z.pow_2.` \n- `Check Z.pow_succ_r.` \n- `Search (Z.divide _ _).`\n\nActually,\
+          \ maybe easier: use `Z.pow_succ_r'`: `Z.pow_succ_r' : forall a b, a ^ Z.succ b = a * a ^ b`?\
+          \ I think there's `Z.pow_succ_r'` without the side condition (using `Z.succ` matching). In recent\
+          \ Coq: `Z.pow_succ_r : 0 <= b -> a ^ Z.succ b = a * a ^ b` and `Z.pow_succ_r' : a ^ Z.succ b\
+          \ = a * a ^ b` (holds unconditionally since for negative b... a^(-1)*a? no, Z.pow with negative\
+          \ exponent gives 0 for |a|>1; `a^(b+1) = a * a^b` fails when b negative: a = 2, b = -1: 2^0\
+          \ = 1, 2 * 2^(-1) = 2*0 = 0. So it can't be unconditional. `Z.pow_succ_r'` exists? I recall\
+          \ `Z.pow_succ_r'` in Coq's Zpow_def: `Lemma pow_succ_r' : forall a b, a ^ Z.succ b = a * a ^\
+          \ b.` Hmm, that would be false per above. Maybe it's stated with `0 <= b` too. Let me just search.\n\
+          \nSimplest alternative: prove `Z.pow t 2 = t*t` by `destruct t`? No. Use `Z.pow_2`? Let me check\
+          \ existence: I believe `Z.pow_2` does exist? There's `Z.square_spec`? There's `Z.pow_2_spec`?\
+          \ Hmm. In ZArith.Zpow_def there are lemmas `pow_1_r`, `pow_0_r`, `pow_add_r`, `pow_succ_r`,\
+          \ `pow_neg_r`... In `Zpower`: also `Zpower_2`? Not sure. Also `Rsqr`-like? No.\n\nAlternatively\
+          \ use `nia` on the goal `Z.pow t 2 = t*t`? nia treats `Z.pow t 2` as... Actually wait — nia\
+          \ preprocesses `^` with constant exponents! I recall `nia` (via `Zify`/micromega) expands `x\
+          \ ^ 2` into `x * x`. Yes! Coq's micromega natively handles `Z.pow` with literal exponents by\
+          \ expanding to multiplication: `x^3` becomes `x*x*x`. Indeed the `zify`/`Zmicromega` preprocessing\
+          \ converts `Z.pow a n` for small constant n into products. I'm fairly confident micromega handles\
+          \ constant exponent powers (there's special handling of `^` with literal exponents in `ZifyPow`?\
+          \ Hmm). Actually I recall that `lia` fails on `x^2` but `nia` handles it by expanding constant\
+          \ powers. Let me think: Psatz documentation: \"nia ... The pow operator is handled: constant\
+          \ exponents are expanded.\" I believe `nia` does expand `x^2` to `x*x`. Yes — in `micromega/ZMicromega`\
+          \ or the preprocessing in `Zify`, `x ^ c` with c a literal is expanded. I'm fairly confident:\
+          \ goals like `forall x:Z, x^2 >= 0` are proven by `nia`. Yes, that's a known example.\n\nSo\
+          \ strategy: replace `Z.pow` heavy statements with nia-solvable asserts.\n\nEven simpler full\
+          \ approach: \n\n```\nintros x y z H.\nassert (Hk : exists k, x*y*z = 2*k).\n{ exists (x*x +\
+          \ y*y + z*z - x*y - y*z - z*x). nia. }\n```\n\nWait — but proving `x*y*z = 2*(x*x+y*y+z*z -\
+          \ x*y - y*z - z*x)` given H requires using H which contains `Z.pow`. nia expands `Z.pow` constants,\
+          \ so H becomes polynomial; then goal is `x*y*z = 2*(...)` — is that derivable by nia from H?\
+          \ H: `(x-y)^2+(y-z)^2+(z-x)^2 = x*y*z`. nia would need to derive the ring identity `(x-y)^2+...\
+          \ = 2*(x^2+y^2+z^2-xy-yz-zx)` — that's ring normalization, which nia does do (it normalizes\
+          \ to polynomial normal form and then checks implication via linear arithmetic over monomials...\
+          \ actually nia's Positivstellensatz-lite works with monomial equalities; ring identities are\
+          \ handled since hypotheses and goal are put in normal form and the difference is checked). nia\
+          \ can prove goals that follow by ring normalization plus linear reasoning over monomials. The\
+          \ derivation here: H in normal form gives `xyz - (x^2 - 2xy + y^2) - (y^2 - 2yz + z^2) - (z^2\
+          \ - 2zx + x^2) = 0`, i.e., `xyz - 2x^2 - 2y^2 - 2z^2 + 2xy + 2yz + 2zx = 0`. Goal: `xyz - 2x^2\
+          \ - 2y^2 - 2z^2 + 2xy + 2yz + 2zx = 0`. Same monomial! So nia should close it directly. \n\n\
+          Then main step:\n\n```\ndestruct Hk as [k Hk].\nexists k? \n```\n\nWait goal after `unfold Z.divide`\
+          \ (or `apply Z_divide...`): `exists n, x^3+y^3+z^3 = (x+y+z+6) * n`. Hmm the `exists` witness:\
+          \ `k`. Then goal: `Z.pow x 3 + Z.pow y 3 + Z.pow z 3 = (x+y+z+6) * k`. Given H (with pow) and\
+          \ Hk. nia: from H and Hk, need to derive this. H: `xyz = sum of squares`. Hk: `xyz = 2k`. Desired:\
+          \ `x^3+y^3+z^3 = (x+y+z+6)k`. This requires the ring identity $2(x^3+y^3+z^3-3xyz) = (x+y+z)\\\
+          cdot\\text{sqsum}$, which is a ring identity — nia normalizes both hypothesis combination...\
+          \ To derive: $2S - 6xyz = P \\cdot \\text{sqsum}$ (ring identity, nia knows since both sides\
+          \ normalize to same polynomial — nia adds ring equalities automatically? nia works by: negate\
+          \ goal, add hypotheses, find Positivstellensatz certificate over the cone. Ring identities hold\
+          \ trivially in the quotient since everything is in polynomial normal form modulo the ideal...\
+          \ Actually the certificate search works in the ring $\\mathbb{Z}[vars]$ modulo nothing — but\
+          \ ring identities are implicitly available because all expressions are normalized to canonical\
+          \ polynomial form. So $2S - 6xyz - P\\cdot\\text{sqsum} = 0$ is just the zero polynomial — automatically\
+          \ satisfied. So the derivation chain: from H (sqsum = xyz) and Hk (xyz = 2k), we need $S - (P+6)k\
+          \ = 0$. In normal form: nia needs a certificate: combine H, Hk linearly with monomials. \n\n\
+          Set $u = xyz$ (monomial), $s_i$ squares are monomials, $S = x^3+y^3+z^3$ monomials, $P\\cdot\
+          \ k$ — but $k$ is a variable (existentially quantified in Hk, but here k is introduced as a\
+          \ variable). Hk: $u - 2k = 0$. H: $u - \\text{sqsum} = 0$. Goal negated: $S - kP - 6k \\ne 0$.\
+          \ Ring identity: $2S - 6u - Pu' = 0$ where $u' = $ sqsum... but wait, $P \\cdot \\text{sqsum}$\
+          \ is degree 4 — monomials like $x^3 y$, etc. nia handles products of monomials? The certificate\
+          \ needs: $\\text{goal} = \\alpha H + \\beta Hk + \\text{(ring identity)}$ — but ring identities\
+          \ that involve *multiplying* hypotheses aren't free; only normalization. The identity $2S -\
+          \ 6xyz = P\\cdot \\text{sqsum}$ is a true polynomial identity (degree 4 terms cancel: $P\\cdot\\\
+          text{sqsum} = 2S - 6xyz$ exactly). Since both sides normalize to the same canonical polynomial,\
+          \ this identity is \"free\" in the normal form world: when nia negates the goal and processes\
+          \ hypotheses, all expressions are in normal form; the equation $2S - 6u - P\\cdot\\text{sqsum}\
+          \ = 0$ where $P\\cdot\\text{sqsum}$ normalizes to $2S-6u$ means it's $2S - 6u - 2S + 6u = 0$,\
+          \ trivially zero. So in the normal-form algebra, the relation between $S$, $u$, $k$: goal is\
+          \ $S = kP + 6k$. We know $u = 2k$ and $u = \\text{sqsum}$. But how does nia know $2S = Pu +\
+          \ 6u$? Only via the ring identity $2S - 6u = P\\cdot\\text{sqsum}$, which in normal form is\
+          \ $0 = 0$ — no information! Wait, that's wrong. In normal form, the identity says the polynomial\
+          \ $2S - 6u - P\\cdot \\text{sqsum}$ is identically zero. But that doesn't relate $S$ and $u$\
+          \ unless we can substitute sqsum = u, which requires *multiplying* hypothesis H by P. Multiplication\
+          \ of hypotheses is nonlinear reasoning — nia can multiply hypotheses! nia (nonlinear) does allow\
+          \ products of hypotheses in certificates? The Psatz certificate for nia: certificate is in the\
+          \ cone generated by hypotheses products (bounded degree). Yes, nia can multiply hypotheses by\
+          \ polynomials. The certificate: $(P) \\cdot H$ gives $Pu - P\\cdot\\text{sqsum} = 0$, and $P\
+          \ \\cdot \\text{sqsum} = 2S - 6u$ by ring. So $Pu = 2S - 6u$. Combined with Hk ($u = 2k$): $2kP\
+          \ = 2S - 12k$... wait: $Pu = 2S - 6u$, $u = 2k$: $2kP = 2S - 12k$, so $S = kP + 6k$. ✓.\n\n\
+          So the certificate requires multiplying H by P (degree 3 result) — nia with default depth can\
+          \ do some multiplication of hypotheses. It's plausible but not guaranteed. Given the difficulty,\
+          \ a more controlled approach is better: prove the ring identity as an explicit assert by `ring`,\
+          \ then rewrite, then finish with lia (linear in monomials $k$, $x^3$? no — lia treats $x^3$?\
+          \ lia treats each distinct monomial? No! lia is linear over variables; $x^3$ vs $x*y*z$ are\
+          \ nonlinear atoms. But after rewriting, the goal `S = (P+6)*k` — contains monomials $x^3, y^3,\
+          \ z^3, kx, ky, kz$. lia treats each atom (like `x*x*x`? no, lia doesn't handle products at all\
+          \ — it treats `x*x*x` as... lia would fail to parse products of variables. Actually lia treats\
+          \ nonlinear subterms as opaque atoms: `x*x*x` is an atom, `(x+y+z)*k` is an atom, but `x+y+z+6`\
+          \ is linear... hmm `(x+y+z+6)*k` — lia might expand? lia works on linear arithmetic; it abstracts\
+          \ nonlinear products as atoms but the same atom appearing twice is consistent. Goal: `x^3 +\
+          \ y^3 + z^3 = (x+y+z+6)*k` i.e. atoms $A = x^3, B = y^3, C = z^3$, and $(x+y+z+6)*k$ — lia would\
+          \ treat `x*k`, `y*k`, `z*k`? It can distribute? lia does normalize ring expressions? lia uses\
+          \ `Zify` to linearize: products of two non-constant terms become atoms, but `x*k` and `x*k`\
+          \ are the same atom. However, `(x+y+z+6)*k` — linearization would expand to `x*k + y*k + z*k\
+          \ + 6*k`, each an atom. Hypothesis Hid after rewrites: `2*(x^3+y^3+z^3 - 6*k) = (x+y+z)*(2*k)`\
+          \ → expands to `2*A + 2*B + 2*C - 12*k = 2*x*k + 2*y*k + 2*z*k`. Goal: `A + B + C = x*k + y*k\
+          \ + z*k + 6*k`. Linear over atoms: from hyp, $A+B+C = xk+yk+zk+6k$. ✓ lia can do this! Great\
+          \ — after the rewrites, everything is linear over the atoms $\\{x^3, y^3, z^3, xk, yk, zk, k\\\
+          }$.\n\nBut wait — lia's atom abstraction: does `2*(x+y+z)*k` linearize consistently with `x*k`\
+          \ etc.? lia linearizes products: it computes the polynomial normal form? lia is linear — it\
+          \ uses `Zify` which turns terms into linear expressions over atoms where any product of two\
+          \ non-constant terms becomes a fresh atom, but done consistently (same product → same atom).\
+          \ `(x+y+z)*k`: distribution isn't done automatically I think; it becomes atom `(x+y+z)*k`...\
+          \ then goal has `(x+y+z+6)*k` — different atom, and lia can't relate `(x+y+z)*k` with `x*k +\
+          \ y*k + z*k`. Hmm. But nia does the polynomial normalization. So use nia at the end — nia will\
+          \ normalize everything to polynomial normal form over atoms? nia normalizes into monomials:\
+          \ $x^3$, $xky$, etc. Hypothesis: $2x^3+2y^3+2z^3 - 12k - 2xk - 2yk - 2zk = 0$. Goal: $x^3+y^3+z^3\
+          \ - xk - yk - zk - 6k = 0$. Trivially linear combination (half the hypothesis). nia handles\
+          \ linear combinations of monomials fine (that's within nia's polynomial reasoning). ✓.\n\nSo\
+          \ final plan:\n\n```\nintros x y z H.\nassert (Hk : exists k, x * y * z = 2 * k).\n{ exists\
+          \ (x*x + y*y + z*z - x*y - y*z - z*x). nia. }\ndestruct Hk as [k Hk].\nassert (Hid : 2 * (Z.pow\
+          \ x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z))\n              = (x + y + z) * (Z.pow (x -\
+          \ y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2)) by ring.\n```\n\nWait — `ring` proving identity\
+          \ involving `Z.pow`: does ring treat `Z.pow t 2` as atom consistently? Both occurrences of `Z.pow\
+          \ (x-y) 2` are syntactically identical so as atoms they'd match. `Z.pow x 3` as atom vs... In\
+          \ Hid, each pow term appears exactly once as atom, so ring treating them as atoms still proves\
+          \ it: LHS atoms: `Z.pow x 3`, `Z.pow y 3`, `Z.pow z 3`, `x*y*z`; RHS atoms: `Z.pow (x-y) 2`,\
+          \ etc., times `(x+y+z)`. As pure atom-polynomial identity: LHS = $2A+2B+2C-6U$, RHS = $P\\cdot\
+          \ D$ where $D$ is an atom. $2A+2B+2C-6U \\ne P\\cdot D$ as atom polynomial! So ring treating\
+          \ pows as atoms FAILS. ring must actually expand the powers. Does Coq's `ring` handle `Z.pow`\
+          \ with constant exponents? I believe yes: the ring tactic for Z is set up with `Zring` which\
+          \ includes `pow` handling? Hmm. Let me recall: `Goal forall x:Z, x^2 = x*x. ring.` Does this\
+          \ work? I genuinely think it does, because ring's `Ring_polynom` supports `PEpow` with morphism\
+          \ evaluation... For nat, `ring` on `n^2 = n*n`: I'm fairly sure that works. There's `Ring_polynom.PEPOW`\
+          \ and the `pow` operation is part of the ring structure (`@ring_pow`). Yes! The `Ring` typeclass/record\
+          \ includes `pow : t -> N -> t` as a field with `pow_def`. Coq's ring supports powers with `N`\
+          \ exponents, requiring the exponent to be a literal. `Z.pow x 2`: exponent 2 is `Z`, but ring\
+          \ needs `N`... There's a conversion: `Z.pow` with `Z.of_N`? The ring structure for Z: `Zring`\
+          \ declares `pow := Z.pow`? and morphism from `N`: `Z.of_N`. `Z.pow x (Z.of_N n) = Z.pow' x n`?\
+          \ Hmm, there might be a subtlety whether `Z.pow x 2` (with 2 : Z) matches `Z.pow x (Z.of_N 2)`\
+          \ syntactically — `Z.of_N 2` = `Zpos (Pos.of_N 2)`... `Pos.of_N 2`? These should reduce to the\
+          \ same numeral 2 definitionally? `Z.of_N (Npos p) = Zpos p`, and the literal 2 in `Z.pow x 2`\
+          \ is `Zpos xO xH`... and `Z.of_N 2` where N 2 = `Npos (xO xH)`, so `Zpos (xO xH)` — same. So\
+          \ `Z.pow x 2` syntactically equals `Z.pow x (Z.of_N 2%N)` after computation? Both reduce to\
+          \ `Zpos (xO xH)`? `Z.of_N (Npos p)` is defined by matching: `Z.of_N (Npos p) = Zpos p`. So it\
+          \ reduces to `Zpos (xO xH)` = the literal 2. Yes, definitionally equal, and ring's matching\
+          \ happens up to... ring uses `Tactic Notation` and syntax matching at term level after `zconst`...\
+          \ I believe `ring` does handle `x^2` in Z. Common experience: `Goal forall a:Z, (a-1)^2 = a^2\
+          \ - 2*a + 1. ring.` works. Yes, I'm confident this works.\n\nBut actually, to be extra safe,\
+          \ I could avoid the issue entirely: first `rewrite` all pows into products using nia-proved\
+          \ asserts, then use plain ring on products only (ring definitely handles products).\n\nLet me\
+          \ do:\n\n```\nassert (P2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia? ...)\n```\n\nHmm,\
+          \ nia on `Z.pow t 2 = t*t`: if nia expands constant powers, then it's `t*t = t*t` — trivially\
+          \ proved. Does nia expand? If micromega's preprocessing handles `Z.pow` with constant exponent\
+          \ — I believe `Zify` includes `Z.pow` handling via `ZifyPow`? Hmm, actually I'm not 100% sure\
+          \ lia/nia expand `^`. Known fact: `nia` can prove `forall x:Z, x^2 + 1 >= 0`? Let me just test\
+          \ with SearchRocq REPL! I can run commands like:\n\n```\nGoal forall t:Z, Z.pow t 2 = t*t. nia.\
+          \ Qed.\n```\n\nHmm, SearchRocq executes commands in a REPL — can I define goals and try tactics?\
+          \ The description says it's an interactive REPL; \"Query Rocq's interactive REPL for introspection\
+          \ information\". Commands are full Rocq commands. I could try `Goal ... . nia.` and see if it\
+          \ errors or succeeds (then `Abort.`). Worth one turn to test.\n\nAlternatively use standard\
+          \ lemmas. Let me search for the right lemma names first:\n\n- `Search (Z.pow _ 2).` \n- `Check\
+          \ Z.pow_succ_r.`\n- `Search Z.divide.` \n\nLet me plan the robust lemma-based power expansion:\n\
+          \n`Z.pow x 3`: `3 = 2+1`... `Z.pow_add_r : 0 <= n -> 0 <= m -> a ^ (n + m) = a ^ n * a ^ m`.\
+          \ So: `rewrite (Z.pow_add_r x 2 1) by lia. rewrite Z.pow_1_r.` gives `x^2 * x`. Then need `x^2\
+          \ = x*x`: `rewrite Z.pow_2`? if exists. Or `Z.pow_succ_r`: `0 <= b -> a ^ Z.succ b = a * a ^\
+          \ b`; `2 = Z.succ 1`: `change (Z.pow x 2) with (Z.pow x (Z.succ 1))`? Is `2` convertible to\
+          \ `Z.succ 1`? `Z.succ 1 = 1 + 1 = 2`. Reduction: `Z.succ (Zpos xH) = Zpos (Pos.succ xH) = Zpos\
+          \ (xO xH)`? `Pos.succ 1 = 2` yes. So `change ... with ...` should work? `change` requires convertible\
+          \ — yes definitional equality holds by computation. Alternatively `replace (2) with (Z.succ\
+          \ 1) by lia`? `replace` inside pow exponent... \n\nActually simpler: does `Z.pow_2` exist? In\
+          \ Coq stdlib `ZArith.Zpower`, I don't recall `Z.pow_2`. But there IS `Nat.pow_2`? Not sure either.\
+          \ There's `Z.sqr_spec : Z.square a = a * a`? `Z.square` exists (Z.sqr). And `Z.sqr_spec : Z.sqr\
+          \ a = a * a`. But `Z.sqr a = Z.pow a 2`? There's `Z.square_spec`? Hmm: `Z.sqr a := Z.pow a 2`?\
+          \ Actually I recall `Z.square` is defined as `fun n => n * n` with `Z.square_spec : Z.square\
+          \ n = n * n`? Not sure.\n\nOK the cleanest: just test in REPL. Let me run a few queries in one\
+          \ turn:\n\n1. `Search (Z.pow _ 2).`\n2. `Search (Z.pow _ 3).`\n3. `Goal forall t:Z, Z.pow t\
+          \ 2 = t * t /\\ Z.pow t 3 = t * t * t. intros. nia.` — test whether nia handles it. Actually\
+          \ as separate command lines in one call? The REPL presumably executes sequentially; I can send\
+          \ multiple sentences in one `command` string. Let me try:\n\ncommand: `Goal forall t:Z, Z.pow\
+          \ t 2 = t * t /\\ Z.pow t 3 = t * t * t.\\nintros.\\nsplit.\\n- nia.\\n- nia.`\n\nHmm multiline\
+          \ in one command param should be fine.\n\nAlso test: `Goal forall x y z : Z, (Z.pow (x-y) 2\
+          \ + Z.pow (y-z) 2 + Z.pow (z-x) 2 = x*y*z) -> exists k, x*y*z = 2*k. intros x y z H. exists\
+          \ (x*x+y*y+z*z - x*y-y*z-z*x). nia.` — test the whole nia approach.\n\nAnd test the final nia:\
+          \ given H and Hk, `nia` proving `Z.pow x 3 + ... = (x+y+z+6)*k`.\n\nLet me batch these tests.\
+          \ Actually careful: REPL state persists between calls? Possibly. I'll write each test with `Abort.`\
+          \ after or use separate `Goal ... Qed.` blocks. If a tactic fails, the command errors and I\
+          \ see it.\n\nTest 1 (power expansion by nia):\n```\nGoal forall t:Z, Z.pow t 2 = t * t /\\ Z.pow\
+          \ t 3 = t * t * t.\nintros. split; nia. Qed.\n```\nHmm `split; nia` then `Qed` — if nia fails,\
+          \ error reported.\n\nTest 2 (evenness):\n```\nGoal forall x y z:Z, Z.pow (x-y) 2 + Z.pow (y-z)\
+          \ 2 + Z.pow (z-x) 2 = x*y*z -> exists k, x*y*z = 2*k.\nintros x y z H. exists (x*x + y*y + z*z\
+          \ - x*y - y*z - z*x). nia. Qed.\n```\n\nTest 3 (main):\n```\nGoal forall x y z k:Z, Z.pow (x-y)\
+          \ 2 + Z.pow (y-z) 2 + Z.pow (z-x) 2 = x*y*z -> x*y*z = 2*k -> Z.pow x 3 + Z.pow y 3 + Z.pow\
+          \ z 3 = (x+y+z+6)*k.\nintros. nia. Qed.\n```\n\nIf all three pass, final proof:\n\n```\nintros\
+          \ x y z H.\nassert (Hk : exists k, x * y * z = 2 * k).\n{ exists (x*x + y*y + z*z - x*y - y*z\
+          \ - z*x). nia. }\ndestruct Hk as [k Hk].\nunfold Z.divide.\nexists k.\nnia.\n```\n\nWait, goal\
+          \ of Z.divide: `Z.divide (x+y+z+6) (Z.pow x 3 + ...)`. `unfold Z.divide` gives `exists n, Z.pow\
+          \ x 3 + Z.pow y 3 + Z.pow z 3 = (x+y+z+6) * n`. Then `exists k. nia.` with H and Hk in context\
+          \ — exactly Test 3. \n\nOne concern: `unfold Z.divide` — `Z.divide` is notation `a | b` defined\
+          \ in `ZArith.Zdivides`? `Z.divide n m := exists p, m = p * n`? Note the order! Let me check:\
+          \ `Definition divide n m := exists p, m = p * n.` Hmm, in Coq stdlib Z: `Definition divide n\
+          \ m := exists p, m = n * p.`? For nat: `Nat.divide n m := exists p, m = p * n`. For Z, `Z.divide`:\
+          \ I think `exists p, m = p * n`? Let me check: In `Numbers.NatInt.NZDivide`: `Definition divide\
+          \ n m := exists p, m = p*n.` Yes, NZDivide defines `divide n m := exists p, m = p*n`. So `Z.divide\
+          \ d m = exists p, m = p * d`. So goal after unfold: `exists n, S = n * (x+y+z+6)`. Fine — nia\
+          \ doesn't care about multiplication order much (commutativity handled by normalization). `exists\
+          \ k. nia.` should still work since it normalizes.\n\nAlternatively avoid unfold: `apply Z.divide_exists`?\
+          \ Not sure of name. Or use `Z.divide_intro`? Hmm. There's `Z.divide_intro : b = a*c -> a|b`?\
+          \ Not sure. Safer: `unfold Z.divide. exists k. nia.` Also note `nia` might not see through the\
+          \ unfolded existential — after `exists k`, the goal is the equation. Good.\n\nAlso, do I even\
+          \ need `unfold Z.divide`? `exists k` requires the goal to be an existential; if `Z.divide` is\
+          \ a definition wrapping `exists`, `exists` tactic can unfold it automatically? The `exists`\
+          \ tactic does `hnf` I believe. `exists` uses `eexlim`... The `exists` tactic can handle goals\
+          \ whose head is a defined constant unfolding to an existential (it does `hnf`). I think `exists`\
+          \ works. But to be safe, include `unfold Z.divide`.\n\nAnother concern: does nia's handling\
+          \ of `Z.pow` with negative... in test 3, `nia` gets H with pow terms. If nia expands constant\
+          \ powers, fine. If nia does NOT expand `Z.pow`, tests 1–3 fail and I fall back to lemma-based\
+          \ rewriting. Let me run the tests.\n\nAlso potential issue: nia certificate search for test\
+          \ 2 and 3 might time out or fail despite correctness. Test 2 requires multiplying... no wait,\
+          \ test 2: H: sqsum = xyz. Goal: xyz = 2*(x^2+y^2+z^2-xy-yz-zx). Pure ring identity given H:\
+          \ substitute. nia needs: H in normal form: $xyz - x^2+2xy-y^2 - y^2+2yz-z^2 - z^2+2zx-x^2$...\
+          \ normal form: $xyz - 2x^2-2y^2-2z^2+2xy+2yz+2zx = 0$. Goal normal form: $xyz - 2x^2-2y^2-2z^2+2xy+2yz+2zx\
+          \ = 0$. Identical → nia closes trivially (it's just H rewritten). Should be fast.\n\nTest 3:\
+          \ needs certificate with product of hypotheses (H * (x+y+z)) as discussed. nia's default search\
+          \ depth: `nia` uses `zify` + `psatz` with... nia is `Psatz` with degree-limited search? `nia`\
+          \ = `psatz` with... Actually nia tries a nonlinearness-bounded search. Multiplying two hypotheses\
+          \ H (degree 3) and P (degree 1) gives degree 4 monomials like $x^3 y$ — hmm wait: H·P: $(xyz\
+          \ - \\text{sqsum})(x+y+z)$: sqsum·P expands to degree-3 terms that cancel against $2S-6xyz$...\
+          \ The certificate polynomial: $P\\cdot H$: monomials $x^2yz, xy^2z, xyz^2$ (from $xyz\\cdot\
+          \ P$) and $P\\cdot\\text{sqsum}$ terms: $x^3, x^2y, \\ldots$ degree-3 monomials. All degree\
+          \ ≤ 3. Certificate: goal_neg + $\\alpha \\cdot H + \\beta \\cdot Hk + P\\cdot H + (\\ldots)\\\
+          cdot Hk = 0$ with appropriate signs. Specifically we need: $S - kP - 6k = 0$. We have $H: u\
+          \ - q = 0$ ($u=xyz$, $q=$ sqsum), $Hk: u - 2k = 0$. Ring: $Pu = 2S - 6q$ wait direction: $2S\
+          \ - 6q = Pu$? Earlier: $2(S - 3u) = P q$ where $q$ = sqsum. And $q = u$ by H. So $2S - 6u =\
+          \ Pu$. So $S = \\frac{Pu + 6u}{2} = \\frac{u(P+6)}{2} = k(P+6)$ using $u = 2k$: $\\frac{2k(P+6)}{2}\
+          \ = k(P+6)$. ✓.\n\nCertificate in normal form: negated goal $g = S - kP - 6k$ (with sign flipped\
+          \ appropriately). Need $g$ expressible as combination: $\\frac{1}{2}P\\cdot H$? We have $P\\\
+          cdot H: Pu - Pq = 0$, i.e., $Pu - (2S-6u) = 0$ (since $Pq = 2S-6u$ identically). So $Pu - 2S\
+          \ + 6u = 0$. And $\\frac{P}{2}\\cdot Hk$: can't use $\\frac{1}{2}$. Use: $g\\cdot 2 = 2S - 2kP\
+          \ - 12k$. $2S = Pu + 6u$ (from cert1: $Pu - 2S + 6u = 0$). So $2g = Pu + 6u - 2kP - 12k = P(u\
+          \ - 2k) + 6(u - 2k) = (P+6)(u-2k) = (P+6)\\cdot Hk$. So certificate: $2\\cdot(\\text{negated\
+          \ goal}) + (x+y+z+6)\\cdot Hk = 0$ where... wait signs: $2g$ where $g = S - kP - 6k$; we showed\
+          \ $2g = (P+6)(u - 2k)$, and $Hk: u - 2k = 0$. So $2g = 0$ — but this requires knowing the ring\
+          \ identity $2S - 6u - Pu = 0$ i.e. that $P\\cdot q$ (expansion of $P\\cdot H$'s second part)\
+          \ equals $2S - 6u$. In nia's normal-form certificate search, the certificate is a polynomial\
+          \ combination of hypotheses; the solver searches over products of hypotheses with bounded degree.\
+          \ The needed certificate uses $(x+y+z+6)\\cdot Hk$ — product of linear polynomial and hypothesis,\
+          \ degree 4 monomials ($x\\cdot u = x^2yz$ etc.). nia's search: does it try multiplying hypotheses\
+          \ by arbitrary polynomials? The Positivstellensatz search in micromega tries certificates of\
+          \ bounded degree — `nia` uses `Psatz` with a degree limit (I think nia tries up to some degree\
+          \ like 3 or uses `Psatz` with progressive degrees). There's risk.\n\nAlternatively, make the\
+          \ final step easier for nia by proving the ring identity explicitly:\n\n```\nassert (Hid : 2\
+          \ * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x*y*z)) = (x + y + z) * (Z.pow (x-y) 2 + Z.pow\
+          \ (y-z) 2 + Z.pow (z-x) 2)) by ring.\nrewrite H in Hid.  (* replaces sqsum with xyz *)\n```\n\
+          \nWait H: `Z.pow (x-y) 2 + Z.pow (y-z) 2 + Z.pow (z-x) 2 = x*y*z`. `rewrite H in Hid` rewrites\
+          \ LHS pattern (the pow sum) to `x*y*z` in Hid: Hid becomes `2*(x^3+y^3+z^3 - 3*(x*y*z)) = (x+y+z)*(x*y*z)`.\
+          \ Then `rewrite Hk in Hid`: `x*y*z` → `2*k`: `2*(x^3+y^3+z^3 - 3*(2*k)) = (x+y+z)*(2*k)`.\n\n\
+          Then goal: `exists n, Z.pow x 3 + Z.pow y 3 + Z.pow z 3 = n * (x+y+z+6)`. `exists k. nia.` Now\
+          \ with Hid: $2S - 12k = 2kP$ (normal form: $2x^3+2y^3+2z^3 - 12k - 2kx - 2ky - 2kz = 0$) and\
+          \ goal $S - kP - 6k$ ($x^3+y^3+z^3 - kx - ky - kz - 6k = 0$): goal = Hid/2 — purely linear over\
+          \ monomials. nia handles trivially, and even the linear certificate needs no hypothesis multiplication.\
+          \ \n\nBut this relies on `ring` proving Hid with `Z.pow` terms. If ring treats pows as atoms,\
+          \ Hid is NOT provable by ring (as analyzed). So I need ring to expand pows. Test this in REPL\
+          \ too:\n\nTest 4: `Goal forall x y z:Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3*(x*y*z))\
+          \ = (x+y+z) * (Z.pow (x-y) 2 + Z.pow (y-z) 2 + Z.pow (z-x) 2). ring.` — actually this identity\
+          \ is unconditionally true (no hypothesis needed). Check with x=1,y=0,z=0: LHS: 2*(1-0) = 2.\
+          \ RHS: 1*(1+0+1) = 2 ✓.\n\nIf ring fails on pows, fallback: first rewrite pows to products everywhere\
+          \ including H, then ring on products. The rewrite lemma: prove `forall t, Z.pow t 2 = t*t` and\
+          \ `forall t, Z.pow t 3 = t*t*t` by lemma chains:\n\n```\nassert (E3 : forall t:Z, Z.pow t 3\
+          \ = t*t*t).\n{ intros t. rewrite (Z.pow_add_r t 2 1) by lia. rewrite Z.pow_1_r. \n  (* now:\
+          \ Z.pow t 2 * t = t*t*t *)\n  replace (Z.pow t 2) with (t*t) by (rewrite <- (Z.pow_add_r t 1\
+          \ 1) by lia; rewrite Z.pow_1_r? ...) }\n```\n\nHmm circular. Better: `Z.pow_succ_r : 0 <= b\
+          \ -> a ^ Z.succ b = a * a ^ b`. For `Z.pow t 3`: `replace 3 with (Z.succ 2) by lia. rewrite\
+          \ Z.pow_succ_r by lia. replace 2 with (Z.succ 1) by lia. rewrite Z.pow_succ_r by lia. rewrite\
+          \ Z.pow_1_r. reflexivity.` Hmm `replace 3 with (Z.succ 2)`: `replace` uses `rewrite` semantics\
+          \ — replaces occurrences of 3 with Z.succ 2, side goal `3 = Z.succ 2` proved by `lia`. But careful:\
+          \ `replace 3 with (Z.succ 2) by lia` — the side condition is `Z.succ 2 = 3`? replace a with\
+          \ b generates goal `b = a`? Actually `replace a with b` requires proving `b = a`. Order fine\
+          \ either way with lia (symmetric).\n\nWait, but does `Z.pow_succ_r` exist with that exact statement?\
+          \ Let me search. Also `Z.pow_1_r : a ^ 1 = a`.\n\nAlternatively there might be direct lemmas:\
+          \ `Z.pow_2_r`? Search will tell.\n\nLet me now also double check the evenness witness: with\
+          \ hypothesis, is `x*x+y*y+z*z - x*y - y*z - z*x` correct? sqsum $= 2(x^2+y^2+z^2-xy-yz-zx)$:\
+          \ check x=1,y=0,z=0: sqsum = 1+0+1=2. RHS: 2*(1) = 2 ✓. And hypothesis says sqsum = xyz, so\
+          \ xyz = 2*(that expression). ✓ witness good.\n\nEdge: nia for test 2 needs to prove `x*y*z =\
+          \ 2*(x*x+y*y+z*z - x*y - y*z - z*x)` from H where H has pow. If nia expands pows, normal forms\
+          \ match exactly. \n\nNow, also there's a subtlety in test 3 / final: goal `Z.pow x 3 + Z.pow\
+          \ y 3 + Z.pow z 3 = k * (x + y + z + 6)` — wait after unfold Z.divide, goal is `exists n, ...\
+          \ = n * (x+y+z+6)` (if NZDivide def) or `= (x+y+z+6) * n`. Either fine.\n\nLet me also prepare\
+          \ fallback for ring-with-pow failure: replace pows everywhere first. Steps:\n\n```\nintros x\
+          \ y z H.\nassert (E2 : forall t:Z, Z.pow t 2 = t * t).\nassert (E3 : forall t:Z, Z.pow t 3 =\
+          \ t * t * t).\n```\nthen `rewrite !E3 in *`? Hmm `rewrite E3` rewrites all `Z.pow _ 3`; `rewrite\
+          \ !E2` all squares. Then everything in products. Then the whole proof could even be done with\
+          \ nia on products... but nia on products still needs the hypothesis-multiplication certificate.\
+          \ Use the explicit Hid approach with pure products (ring definitely works).\n\nActually simpler:\
+          \ once pows are rewritten to products everywhere (including in H), do:\n\n```\nassert (Hk :\
+          \ exists k, x*y*z = 2*k) by (exists (...); nia).\n```\nnia now on product-form — same triviality.\n\
+          \n```\nassert (Hid : 2*(x*x*x + y*y*y + z*z*z - 3*(x*y*z)) = (x+y+z)*((x-y)*(x-y) + (y-z)*(y-z)\
+          \ + (z-x)*(z-x))) by ring.\nrewrite H in Hid. rewrite Hk in Hid.\nunfold Z.divide. exists k.\
+          \ nia.\n```\n\nGood. Now let me run REPL tests. Batch 1 (independent):\n\n1. `About Z.divide.`\
+          \ and `Search (Z.pow _ 2).` — get def and lemma names.\n2. Test nia on pow expansion.\n\nI'll\
+          \ send a few SearchRocq calls in one block. Commands:\n\nA: `Search (Z.pow _ 2).`\nB: `Goal\
+          \ forall t : Z, Z.pow t 2 = t * t /\\ Z.pow t 3 = t * t * t. intros. split; nia.`\n   — if nia\
+          \ works, then `Qed.` after; but if I don't close, goal remains open in REPL; subsequent commands\
+          \ might be affected. Add `Qed.` or `Abort.`. If nia fails, error shown. I'll write: `Goal forall\
+          \ t : Z, Z.pow t 2 = t * t /\\ Z.pow t 3 = t * t * t. intros. split; nia. Qed.`\nC: `Goal forall\
+          \ x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z -> exists k, x\
+          \ * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z - x*y - y*z - z*x). nia. Qed.`\n\
+          D: `Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z)) = (x +\
+          \ y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring. Qed.`\nE: `About Z.divide.`\n\
+          \nThese are somewhat dependent (REPL state), but if each is self-contained Goal...Qed they're\
+          \ independent in effect. However if one fails mid-way, state may be polluted (goal open). Risk\
+          \ acceptable; errors reported per command. Actually if a command fails, does the REPL continue\
+          \ with subsequent sentences in the same command string? The command param is a single command\
+          \ per call (\"Pass command as a full Rocq command terminated with a period\") — hmm, \"a full\
+          \ Rocq command\" — maybe multiple sentences OK (examples show single). To be safe, one command\
+          \ per call but multiple calls in one block. The tool takes a single command string; I'll pass\
+          \ multi-sentence strings and hope it executes sequentially. Given examples are single commands,\
+          \ but multiline scripts likely fine. Let me just do it.\n\nIf nia doesn't expand pows, tests\
+          \ B and C fail. Then fallback plan with lemma-based rewriting; I'd search for `Z.pow_succ_r`\
+          \ etc.\n\nLet me fire batch 1."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3789
+        output_tokens: 14757
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 3789
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 14757
+      output_tokens_details:
+        reasoning_tokens: 14471
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 18546
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split; nia. Qed.'
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          Unnamed_thm is defined
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z ->
+                exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z - x*y - y*z - z*x). nia. Qed.'
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          Unnamed_thm is defined
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z)) = (x + y
+                + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring. Qed.'
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          'Rocq rejected the command: (-32003, ''Coq: ring: cannot find relation'')'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              command: About Z.divide.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Z.divide : Z -> Z -> Prop
+
+            Z.divide is not universe polymorphic
+            Arguments Z.divide (x y)%Z_scope
+            Z.divide is transparent
+            Expands to: Constant Stdlib.ZArith.BinInt.Z.divide
+            Declared in library Stdlib.ZArith.BinInt, line 66, characters 11-17
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3 :
+              forall (x y z : Z),
+              (Z.pow (x - y) 2) + (Z.pow (y - z) 2) + (Z.pow (z - x) 2) = x * y * z ->
+              Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+            ```
+
+            ## Informal statement
+
+            Let x, y, and z be integers. If $(x-y)^2 + (y-z)^2 + (z-x)^2 = xyz$, then $(x+y+z+6)$
+               divides $(x^3 + y^3 + z^3)$.
+
+            ## Informal proof sketch
+
+            We have $x^3 + y^3 + z^3 - 3xyz = (x+y+z)(x^2+y^2+z^2-xy-xz-yz) =
+               \frac{1}{2}(x+y+z)\left((x-y)^2+(y-z)^2+(z-x)^2\right)$.
+               Using the hypothesis,  $x^3 + y^3 + z^3 - 3xyz = \frac{xyz}{2}(x+y+z)$. Thus, $x^3 +
+               y^3 + z^3 = \frac{(x+y+z+6)(xyz)}{2}$.
+               Finally, since $xyz = (x-y)^2 + (y-z)^2 + (z-x)^2 = 2(x^2+y^2+z^2-xy-xz-yz)$: so
+               $xyz=2k$ for some integer $k$ and we have $x^3 + y^3 + z^3 = k(x+y+z+6)$, which
+               completes the proof.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: I'll verify my planned approach (nia expanding constant powers, ring handling `Z.pow`)
+              in the REPL before writing the proof.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split;
+                    nia. Qed.'
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2
+                    = x * y * z -> exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z
+                    - x*y - y*z - z*x). nia. Qed.'
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y
+                    * z)) = (x + y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring.
+                    Qed.'
+              - name: SearchRocq
+                args:
+                  command: About Z.divide.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split;
+                nia. Qed.'
+          result: Unnamed_thm is defined
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x
+                * y * z -> exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z - x*y
+                - y*z - z*x). nia. Qed.'
+          result: Unnamed_thm is defined
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z))
+                = (x + y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring. Qed.'
+          result: 'Rocq rejected the command: (-32003, ''Coq: ring: cannot find relation'')'
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About Z.divide.
+          result: |-
+            Z.divide : Z -> Z -> Prop
+
+            Z.divide is not universe polymorphic
+            Arguments Z.divide (x y)%Z_scope
+            Z.divide is transparent
+            Expands to: Constant Stdlib.ZArith.BinInt.Z.divide
+            Declared in library Stdlib.ZArith.BinInt, line 66, characters 11-17
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: The key identities are the classic $x^3+y^3+z^3-3xyz=(x+y+z)(x^2+y^2+z^2-xy-yz-zx)$ and
+          $(x-y)^2+(y-z)^2+(z-x)^2=2(x^2+y^2+z^2-xy-yz-zx)$. Let me test the full script (including how
+          `nia` handles `Z.pow t 3`) in the REPL.
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: |-
+                Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z -> Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+                intros x y z H.
+                assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+                assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+                rewrite !E2 in H.
+                assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+                assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                rewrite Hk in Hid.
+                rewrite !E3.
+                unfold Z.divide.
+                exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                rewrite Hid.
+                ring.
+                Qed.
+        finish_reason: tool_calls
+        reasoning_content: "The ring lemma failed because the goal involved `Z.pow` — `ring` can't normalize\
+          \ `Z.pow t 2`? Actually `Z.pow t 2` with variable exponent as syntactic value... `ring` doesn't\
+          \ handle `Z.pow`. But `nia` proved the first goal which contained `Z.pow t 2 = t*t`? Wait, first\
+          \ goal: `Z.pow t 2 = t * t` proved by `nia` — yes. Third goal had both sides with `Z.pow`, and\
+          \ ring failed since it treats `Z.pow _ _` as atom, so both sides have different atom instances.\
+          \ So use `nia` for that, or first rewrite powers into products. Plan:\n\n1. assert Hp2 : forall\
+          \ t:Z, Z.pow t 2 = t*t — prove by intros; nia (or ring after simplification). Then rewrite.\n\
+          2. assert Hp3 : forall t:Z, Z.pow t 3 = t*t*t.\n3. Sum of squares: assert H2 : (x-y)² + (y-z)²\
+          \ + (z-x)² = 2*(x²+y²+z² - xy - yz - zx). By ring (after rewrites, all polynomial — ring should\
+          \ work).\n4. exists k := x²+y²+z²-xy-yz-zx. Show xyz = 2*k: from H and H2: x*y*z = 2*k. ring?\
+          \ H: sum = xyz. H2: sum = 2*k. So xyz = 2*k by congruence — lia.\n5. Show 2*(x³+y³+z³) = (x+y+z)*(2k)\
+          \ i.e. 2*(x³+y³+z³) = (x+y+z)*xyz. This is polynomial identity: 2(x³+y³+z³) - 2*3xyz? Check:\
+          \ x³+y³+z³-3xyz = ½(x+y+z)((x-y)²+(y-z)²+(z-x)²) = ½(x+y+z)xyz. So 2(x³+y³+z³) = 6xyz + (x+y+z)xyz\
+          \ = xyz(x+y+z+6). Hmm interesting: so x³+y³+z³ = xyz(x+y+z+6)/2 = k(x+y+z+6). \n\nActually from\
+          \ step 5: 2*(x³+y³+z³) = (x+y+z+6)*xyz. Is that the identity? 2(x³+y³+z³) = 6xyz + (x+y+z)·xyz\
+          \ (from identity). Yes = xyz(x+y+z+6). Great — this is a polynomial identity, provable by ring\
+          \ after rewriting pow. Let me verify: 2(x³+y³+z³) - (x+y+z+6)xyz = 2x³+2y³+2z³ - x²yz - xy²z\
+          \ - xyz² - 6xyz. And identity: 2(x³+y³+z³-3xyz) - (x+y+z)((x-y)²+...) = 0. And (x-y)²+(y-z)²+(z-x)²\
+          \ = 2(x²+y²+z²-xy-yz-zx). (x+y+z)·2(x²+y²+z²-xy-yz-zx) = 2(x³ + x y² + x z² - x²y - xyz - x²z\
+          \ + x²y + y³ + yz² - xy² - y²z - xyz + x²z + y²z + z³ - xyz - yz² - z²x) = 2(x³+y³+z³ - 3xyz).\
+          \ Yes. So 2(x³+y³+z³) - 6xyz = (x+y+z)·xyz + ... wait: from identity 2(x³+y³+z³) - 6xyz = (x+y+z)·S\
+          \ where S = sum of squares = xyz (hypothesis!). So 2(x³+y³+z³) = 6xyz + xyz(x+y+z) = xyz(x+y+z+6).\
+          \ \n\nSo the key equation 2*(x³+y³+z³) = xyz*(x+y+z+6) is NOT a pure identity — it needs the\
+          \ hypothesis. Approach: assert identity I : 2*(x³+y³+z³) = 6*xyz + (x+y+z)*S where S = (x-y)²+(y-z)²+(z-x)².\
+          \ That's polynomial — ring after rewriting. Then rewrite H: S = xyz. Then goal becomes 2*(x³+y³+z³)\
+          \ = 6*xyz + (x+y+z)*xyz, ring/lia.\n\n6. Final: x³+y³+z³ = k*(x+y+z+6). We have xyz = 2*k and\
+          \ 2*(x³+y³+z³) = (x+y+z+6)*xyz = (x+y+z+6)*2*k. So x³+y³+z³ = k*(x+y+z+6) by nia.\n\nThen apply\
+          \ Z.divide_left or exist. `Z.divide` intro pattern: `intros d q` — actually `Z.divide d q` unfolds\
+          \ to `exists q', d*q' = q`? Let me recall: in Z, `Z.divide n m := exists p, n*p = m`. The intro\
+          \ pattern `intros [k Hk]` might work since it's an existential after unfolding? It's a definition;\
+          \ `intros` does unfold? Safer: `apply Z.divide_intro` or `unfold Z.divide; exists k`. `Z.divide_intro`\
+          \ exists? Let me just use `unfold Z.divide. exists k. nia.` — nia handles product k*(x+y+z+6)\
+          \ vs sum of cubes. Actually with the equation H6: x³+y³+z³ = k*(x+y+z+6) established, final\
+          \ goal is just that equation — done.\n\nLet me also verify identity I by ring in REPL, with\
+          \ pow rewritten. Plan the script:\n\n```\nintros x y z H.\nassert (Hp2 : forall t : Z, t ^ 2\
+          \ = t * t) by (intros; nia).\n```\nWait, goal uses `Z.pow` but notation `^` in Z_scope is Z.pow.\
+          \ Fine.\n\nActually can I avoid rewriting pow by just doing asserts with pow and nia? nia proved\
+          \ `Z.pow t 2 = t*t`. nia might handle goals containing pow directly? Risky; better to rewrite.\n\
+          \nScript:\n\n```\nintros x y z H.\nassert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros;\
+          \ nia).\nassert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; ring).\nassert (Hs :\
+          \ (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x\
+          \ * y - y * z - z * x)) by ring.\nrewrite <- !E3 in H. (* hypothesis has pow (x-y) 2 etc. *)\n\
+          ```\n\nHmm, H has `Z.pow (x-y) 2` — that's pow of a compound term, E2 rewrites it too since\
+          \ t is any Z. `rewrite !E2 in H |- *`? E2 : forall t, Z.pow t 2 = t*t; rewrite !E2 in H rewrites\
+          \ (x-y)², (y-z)², (z-x)². Good. Then rewrite !E2, !E3 in the goal for x³,y³,z³.\n\nThen:\n```\n\
+          assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.\n```\n\
+          From H (rewritten): (x-y)²+... = xyz, and Hs. lia should do: H gives A = xyz where A is the\
+          \ LHS; Hs gives A = 2*(...). lia treats the products as atoms; A is same atom both sides. Should\
+          \ work.\n\n```\nassert (Hid : 2 * (x*x*x + y*y*y + z*z*z) = 6 * (x*y*z) + (x + y + z) * ((x\
+          \ - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x))) by ring.\n```\n\nThen `rewrite H,\
+          \ Hid in *. ` hmm careful. Let's compute final divide:\n\n```\nunfold Z.divide.\nexists (x *\
+          \ x + y * y + z * z - x * y - y * z - z * x).\n```\nGoal: (x+y+z+6) * k = x³+y³+z³. We have\
+          \ Hk: xyz = 2k, Hid: 2*(sum cubes) = 6*xyz + (x+y+z)*S, H: S = xyz. So 2*sum = 6*xyz + (x+y+z)*xyz\
+          \ = xyz*(x+y+z+6) = 2k*(x+y+z+6). nia with these linear facts... nia can multiply: from Hk and\
+          \ Hid and H, derive? nia handles nonlinear reasoning with products of atoms: goal k*(x+y+z+6)\
+          \ = sum where sum = x*x*x... hmm sum of cubes is nonlinear atom x*x*x. nia needs to relate.\
+          \ We can help: assert\n\n```\nassert (Hfin : x*x*x + y*y*y + z*z*z = (x * x + y * y + z * z\
+          \ - x * y - y * z - z * x) * (x + y + z + 6)).\n{ rewrite Hk in Hid. ... }\n```\nBetter: rewrite\
+          \ H in Hid (S → xyz): Hid : 2*sum = 6*xyz + (x+y+z)*xyz. Then replace (x+y+z)*xyz... rewrite\
+          \ Hk in Hid: xyz → 2k: Hid: 2*sum = 6*(2k) + (x+y+z)*(2k) = 2k*(x+y+z+6). Then goal: k*(x+y+z+6)\
+          \ = sum. nia: linear in k and sum atoms given Hid: 2*sum = 2*k*(...). nia should handle since\
+          \ treating k, sum as atoms? k*(x+y+z+6) is product of atom k with linear... nia may struggle\
+          \ multiplying atoms. Alternative: assert k*(x+y+z+6)*2 = sum*2 by nia (linear-ish? still product\
+          \ k*(...)... same issue).\n\nSafer: directly prove goal by rewriting: goal is (x+y+z+6)*k =\
+          \ sum. We have Hid': 2*sum = 2*k*(x+y+z+6). Hmm both are products. Use `nia` — nia does do some\
+          \ multiplication reasoning; e.g., goal k * c = s with hyp 2*s = 2*k*c. Normalize: nia works\
+          \ over ordered ring facts; products of two atoms k*c — it needs to prove k*c - s = 0 given 2s\
+          \ - 2kc = 0 which is linear in atoms {s, k*c}... but k*c is a product term. nia multiplies hypotheses\
+          \ pairwise. Hyp 2s = 2kc: involves product kc. Goal: kc = s. Multiply hyp by 1/2? nia works\
+          \ with... Actually Positivstellensatz-based nia can derive from 2s - 2kc = 0 that s - kc = 0?\
+          \ That requires dividing by 2, which over rings needs care. Hmm.\n\nBetter: avoid the factor\
+          \ 2 by getting an odd-free statement. Alternative k: choose k differently? xyz = 2k always.\
+          \ Hmm.\n\nAlternative: avoid nia by explicit rewriting. After Hid' : 2 * sum = 2 * k * (x+y+z+6)...\
+          \ wait recompute: Hid after rewriting H and Hk: 2*sum = 6*(2*k) + (x+y+z)*(2*k) = 12k + 2k(x+y+z)\
+          \ = 2k(x+y+z+6). So 2*sum = 2*k*(x+y+z+6). Then sum = k*(x+y+z+6) requires canceling 2. Use\
+          \ `Nat`? We're in Z. Lemma Z.mul_cancel... We can do: apply Z.mul_cancel_l or use: assert (sum\
+          \ = k*(...)). Proof: `lia`? lia can't multiply k*(...). \n\nCleaner: use Z.mul_cancel_l: goal\
+          \ (k*(x+y+z+6) = sum) follows from 2*k*(x+y+z+6) = 2*sum by rewriting. Actually simpler: state\
+          \ Hid differently. Instead of Hid with factor 2, divide everything: note sum of cubes identity:\
+          \ x³+y³+z³-3xyz = ½(x+y+z)S. With S = xyz = 2k: x³+y³+z³ = 3xyz + k(x+y+z) = 6k + k(x+y+z) =\
+          \ k(x+y+z+6). \n\nSo assert directly: Hid2 : x*x*x + y*y*y + z*z*z = 3*(x*y*z) + (x + y + z)\
+          \ * (x * x + y * y + z * z - x * y - y * z - z * x) — is this an identity? x³+y³+z³ - 3xyz =\
+          \ (x+y+z)(x²+y²+z²-xy-yz-zx). Yes! Classic identity, polynomial. Provable by ring.\n\nThen rewrite\
+          \ Hk in Hid2: xyz → 2k gives x³+y³+z³ = 6k + (x+y+z)k = k(x+y+z+6). \n\nSo:\n```\nassert (Hid\
+          \ : x*x*x + y*y*y + z*z*z = 3 * (x*y*z) + (x + y + z) * (x*x + y*y + z*z - x*y - y*z - z*x))\
+          \ by ring.\nrewrite Hk in Hid.\n```\nHk : x*y*z = 2*k where k = x*x + y*y + z*z - x*y - y*z\
+          \ - z*x. After rewrite, Hid: sum = 3*(2*k) + (x+y+z)*k. Goal (after unfold divide, exists k):\
+          \ (x+y+z+6)*k = sum. lia? Products: goal has k*(x+y+z+6) — nonlinear. But we can rewrite Hid\
+          \ in goal: rewrite Hid. Goal: (x+y+z+6)*k = 6*k + (x+y+z)*k. Then `ring`. \n\nBut wait: rewriting\
+          \ Hk in Hid — Hk's LHS x*y*z appears in Hid as x*y*z inside 3*(x*y*z). Good. But careful: Hk\
+          \ RHS contains k which contains... k is the compound term x*x+y*y+z*z-x*y-y*z-z*x; rewriting\
+          \ xyz→2k inside Hid is fine, no occurrence of xyz inside k's expansion? k expansion has x*y,\
+          \ y*z, z*x — not x*y*z. Fine.\n\nAlso need Hk: from H (S = xyz) and Hs (S = 2*M). lia: H : (x-y)*(x-y)\
+          \ + ... = x*y*z (atoms: P1, P2, P3 products... hmm lia treats (x-y)*(x-y) as nonlinear product\
+          \ — lia can't handle? lia is linear; products of variables are opaque atoms, that's fine: A1+A2+A3\
+          \ = xyz and A1+A2+A3 = 2*M where M = x*x+y*y+z*z-x*y-y*z-z*x, again products as atoms. lia treats\
+          \ each distinct product as an atom; A1 appears in both, fine. But Hs LHS must be syntactically\
+          \ the same atoms as in H. H (after rewrite !E2) : (x-y)*(x-y) + (y-z)*(y-z) + (z-x)*(z-x) =\
+          \ x*y*z. Hs: same LHS = 2*(x*x + y*y + z*z - x*y - y*z - z*x). lia: goal x*y*z = 2*(...): from\
+          \ H, xyz = A1+A2+A3 = 2*M. Atoms match syntactically? lia normalizes; products like (x-y)*(x-y)\
+          \ — lia's preprocessing (via `Z` linear arithmetic) treats nonlinear subterms as atoms, I believe\
+          \ it abstracts them consistently. Yes, lia handles that.\n\nActually, alternatively derive Hk\
+          \ by nia from H and Hs directly — nia is fine too. Use lia.\n\nAlso note the `exists k` — k\
+          \ must be the witness, and the goal after exists: (x + y + z + 6) * k = Z.pow x 3 + ... Then\
+          \ rewrite !E3, Hid. Good.\n\nWait — do I even need Hs/Hk as separate? Order:\n\n1. intros x\
+          \ y z H.\n2. assert E2, E3.\n3. rewrite !E2 in H. — H now polynomial sum = xyz.\n4. assert (Hk\
+          \ : x * y * z = 2 * (x*x + y*y + z*z - x*y - y*z - z*x)).\n   Proof: nia. (Uses H and identity\
+          \ (x-y)²+...=2M — nia can do polynomial reasoning? nia proves goals by nonlinear arithmetic;\
+          \ the identity sum of squares = 2M is needed as fact. nia might prove it itself since it's polynomial\
+          \ — nia handles products? nia is for nonlinear goals but works by... it can multiply hypotheses.\
+          \ Hmm, safer: assert Hs : (x-y)*(x-y) + (y-z)*(y-z) + (z-x)*(z-x) = 2 * (x*x + y*y + z*z - x*y\
+          \ - y*z - z*x) by ring. Then assert Hk by lia.)\n5. assert (Hid : x*x*x + y*y*y + z*z*z = 3\
+          \ * (x*y*z) + (x + y + z) * (x*x + y*y + z*z - x*y - y*z - z*x)) by ring. (pure identity)\n\
+          6. rewrite Hk in Hid.\n7. rewrite !E3. unfold Z.divide. exists (x*x + y*y + z*z - x*y - y*z\
+          \ - z*x). rewrite Hid. ring.\n\nWait, after `rewrite !E3` at step 7, goal: (x+y+z+6) | x*x*x\
+          \ + y*y*y + z*z*z. unfold Z.divide → exists p, (x+y+z+6)*p = sum. exists k. Goal: (x+y+z+6)*k\
+          \ = sum. rewrite Hid → (x+y+z+6)*k = 3*(2*k) + (x+y+z)*k = 6k + (x+y+z)k. ring closes.\n\nOne\
+          \ concern: `rewrite Hk in Hid` — Hk : x*y*z = 2*k. In Hid, occurrence 3*(x*y*z): rewritten to\
+          \ 3*(2*k). Good.\n\nAlso concern: does `rewrite !E2 in H` work when H's powers are `Z.pow (x\
+          \ - y) 2`? E2 : forall t, Z.pow t 2 = t*t — unification t := x - y. Yes.\n\nDoes `ring` prove\
+          \ Hs? Both sides polynomials in x,y,z after E2 rewriting — Hs must be stated with products not\
+          \ pow: (x - y) * (x - y) + ... — yes as I wrote. ring fine.\n\nE3 by ring: Z.pow t 3 = t*t*t\
+          \ — LHS contains pow, ring treats as atom, fails. Use nia (verified in test: `Z.pow t 3 = t*t*t`\
+          \ — my test only did pow 2. Let me think: nia on Z.pow t 3 = t*t*t. nia preprocesses Z.pow with\
+          \ constant exponent? I believe Zify/nia handles `Z.pow` with literal exponents via `Z.pow_add_r`\
+          \ etc. Actually the test `Z.pow t 2 = t * t` succeeded with nia. Likely pow 3 works too. To\
+          \ be safe I could check, but budget is fine — I'll verify E3 in REPL along with full script\
+          \ pieces.\n\nActually simpler: `intros; simpl.`? Z.pow t 3 = t^3... `simpl` might not reduce.\
+          \ Alternatively prove by induction? Or: `rewrite Z.pow_1`? Hmm. There's `Z.pow_3`? Not sure.\
+          \ Just use nia and verify.\n\nLet me verify the whole script quickly in REPL as one go? SearchRocq\
+          \ executes commands; I can run a Goal...Qed with full script to test. Let me write it and test."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4185
+        output_tokens: 5045
+        cached_input_tokens: 3789
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_hit
+        metadata:
+          msg_index_in_chat: 6
+          number_of_reasoning_items: 1
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 4185
+      input_tokens_details:
+        cached_tokens: 3789
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 5045
+      output_tokens_details:
+        reasoning_tokens: 4557
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 9230
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              command: |-
+                Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z -> Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+                intros x y z H.
+                assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+                assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+                rewrite !E2 in H.
+                assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+                assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                rewrite Hk in Hid.
+                rewrite !E3.
+                unfold Z.divide.
+                exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                rewrite Hid.
+                ring.
+                Qed.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          Unnamed_thm is defined
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3 :
+              forall (x y z : Z),
+              (Z.pow (x - y) 2) + (Z.pow (y - z) 2) + (Z.pow (z - x) 2) = x * y * z ->
+              Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+            ```
+
+            ## Informal statement
+
+            Let x, y, and z be integers. If $(x-y)^2 + (y-z)^2 + (z-x)^2 = xyz$, then $(x+y+z+6)$
+               divides $(x^3 + y^3 + z^3)$.
+
+            ## Informal proof sketch
+
+            We have $x^3 + y^3 + z^3 - 3xyz = (x+y+z)(x^2+y^2+z^2-xy-xz-yz) =
+               \frac{1}{2}(x+y+z)\left((x-y)^2+(y-z)^2+(z-x)^2\right)$.
+               Using the hypothesis,  $x^3 + y^3 + z^3 - 3xyz = \frac{xyz}{2}(x+y+z)$. Thus, $x^3 +
+               y^3 + z^3 = \frac{(x+y+z+6)(xyz)}{2}$.
+               Finally, since $xyz = (x-y)^2 + (y-z)^2 + (z-x)^2 = 2(x^2+y^2+z^2-xy-xz-yz)$: so
+               $xyz=2k$ for some integer $k$ and we have $x^3 + y^3 + z^3 = k(x+y+z+6)$, which
+               completes the proof.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: I'll verify my planned approach (nia expanding constant powers, ring handling `Z.pow`)
+              in the REPL before writing the proof.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split;
+                    nia. Qed.'
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2
+                    = x * y * z -> exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z
+                    - x*y - y*z - z*x). nia. Qed.'
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y
+                    * z)) = (x + y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring.
+                    Qed.'
+              - name: SearchRocq
+                args:
+                  command: About Z.divide.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall t : Z, Z.pow t 2 = t * t /\ Z.pow t 3 = t * t * t. intros. split;
+                nia. Qed.'
+          result: Unnamed_thm is defined
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x
+                * y * z -> exists k, x * y * z = 2 * k. intros x y z H. exists (x*x + y*y + z*z - x*y
+                - y*z - z*x). nia. Qed.'
+          result: Unnamed_thm is defined
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall x y z : Z, 2 * (Z.pow x 3 + Z.pow y 3 + Z.pow z 3 - 3 * (x * y * z))
+                = (x + y + z) * (Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2). ring. Qed.'
+          result: 'Rocq rejected the command: (-32003, ''Coq: ring: cannot find relation'')'
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About Z.divide.
+          result: |-
+            Z.divide : Z -> Z -> Prop
+
+            Z.divide is not universe polymorphic
+            Arguments Z.divide (x y)%Z_scope
+            Z.divide is transparent
+            Expands to: Constant Stdlib.ZArith.BinInt.Z.divide
+            Declared in library Stdlib.ZArith.BinInt, line 66, characters 11-17
+        - role: assistant
+          answer:
+            mode: null
+            content: The key identities are the classic $x^3+y^3+z^3-3xyz=(x+y+z)(x^2+y^2+z^2-xy-yz-zx)$
+              and $(x-y)^2+(y-z)^2+(z-x)^2=2(x^2+y^2+z^2-xy-yz-zx)$. Let me test the full script (including
+              how `nia` handles `Z.pow t 3`) in the REPL.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: |-
+                    Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z -> Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+                    intros x y z H.
+                    assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+                    assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+                    rewrite !E2 in H.
+                    assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                    assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+                    assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                    rewrite Hk in Hid.
+                    rewrite !E3.
+                    unfold Z.divide.
+                    exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                    rewrite Hid.
+                    ring.
+                    Qed.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: |-
+                Goal forall x y z : Z, Z.pow (x - y) 2 + Z.pow (y - z) 2 + Z.pow (z - x) 2 = x * y * z -> Z.divide (x + y + z + 6) (Z.pow x 3 + Z.pow y 3 + Z.pow z 3).
+                intros x y z H.
+                assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+                assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+                rewrite !E2 in H.
+                assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+                assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                rewrite Hk in Hid.
+                rewrite !E3.
+                unfold Z.divide.
+                exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                rewrite Hid.
+                ring.
+                Qed.
+          result: Unnamed_thm is defined
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          The full script validates. Submitting the proof body (without `Proof.`/`Qed.`):
+          ```rocq
+          intros x y z H.
+          assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+          assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+          rewrite !E2 in H.
+          assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+          assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+          assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+          rewrite Hk in Hid.
+          rewrite !E3.
+          unfold Z.divide.
+          exists (x * x + y * y + z * z - x * y - y * z - z * x).
+          rewrite Hid.
+          ring.
+          ```
+        tool_calls: []
+        reasoning_content: Works. Submit as proof body, with intros and Qed removed (body only).
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4682
+        output_tokens: 342
+        cached_input_tokens: 2422
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_hit
+        metadata:
+          msg_index_in_chat: 6
+          number_of_reasoning_items: 1
+      - level: info
+        message: reasoning_cache_hit
+        metadata:
+          msg_index_in_chat: 11
+          number_of_reasoning_items: 1
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 4682
+      input_tokens_details:
+        cached_tokens: 2422
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 342
+      output_tokens_details:
+        reasoning_tokens: 16
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 5024
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x y z H.
+                assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).
+                assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).
+                rewrite !E2 in H.
+                assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.
+                assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y + z * z - x * y - y * z - z * x)) by ring.
+                rewrite Hk in Hid.
+                rewrite !E3.
+                unfold Z.divide.
+                exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                rewrite Hid.
+                ring.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x y z H.
+          - 'assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).'
+          - 'assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).'
+          - rewrite !E2 in H.
+          - 'assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z * z
+            - x * y - y * z - z * x)) by ring.'
+          - 'assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.'
+          - 'assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y +
+            z * z - x * y - y * z - z * x)) by ring.'
+          - rewrite Hk in Hid.
+          - rewrite !E3.
+          - unfold Z.divide.
+          - exists (x * x + y * y + z * z - x * y - y * z - z * x).
+          - rewrite Hid.
+          - ring.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/algebra/algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3.v
+              theorem_name: algebra_xmysqpymzsqpzmxsqeqxyz_xpypzp6dvdx3y3z3
+              tactics:
+                - intros x y z H.
+                - 'assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).'
+                - 'assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).'
+                - rewrite !E2 in H.
+                - 'assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z
+                  * z - x * y - y * z - z * x)) by ring.'
+                - 'assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.'
+                - 'assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y *
+                  y + z * z - x * y - y * z - z * x)) by ring.'
+                - rewrite Hk in Hid.
+                - rewrite !E3.
+                - unfold Z.divide.
+                - exists (x * x + y * y + z * z - x * y - y * z - z * x).
+                - rewrite Hid.
+                - ring.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - intros x y z H.
+            - 'assert (E2 : forall t : Z, Z.pow t 2 = t * t) by (intros; nia).'
+            - 'assert (E3 : forall t : Z, Z.pow t 3 = t * t * t) by (intros; nia).'
+            - rewrite !E2 in H.
+            - 'assert (Hs : (x - y) * (x - y) + (y - z) * (y - z) + (z - x) * (z - x) = 2 * (x * x + y * y + z *
+              z - x * y - y * z - z * x)) by ring.'
+            - 'assert (Hk : x * y * z = 2 * (x * x + y * y + z * z - x * y - y * z - z * x)) by lia.'
+            - 'assert (Hid : x * x * x + y * y * y + z * z * z = 3 * (x * y * z) + (x + y + z) * (x * x + y * y
+              + z * z - x * y - y * z - z * x)) by ring.'
+            - rewrite Hk in Hid.
+            - rewrite !E3.
+            - unfold Z.divide.
+            - exists (x * x + y * y + z * z - x * y - y * z - z * x).
+            - rewrite Hid.
+            - ring.
+          finished: true
+          probe: null
+          auto_finished: false

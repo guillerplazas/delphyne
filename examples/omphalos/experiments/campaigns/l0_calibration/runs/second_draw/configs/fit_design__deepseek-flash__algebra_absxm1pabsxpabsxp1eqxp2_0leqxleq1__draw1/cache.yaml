@@ -1,0 +1,1882 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1 :
+              forall x : R,
+              Rabs (x - 1) + Rabs x + Rabs (x + 1) = x + 2 ->
+              0 <= x /\ x <= 1.
+            ```
+
+            ## Informal statement
+
+            Show that for any real number $x$, if $|x-1| + |x| + |x+1| = x + 2$, then $0 \leq x
+               \leq 1$.
+
+            ## Informal proof sketch
+
+            If $x \leq -1$, then $|x-1| + |x| + |x+1| = -(x-1) - x - (x + 1) = -3x$. So, $-3x =
+               x+2$ and $x=-\frac{1}{2}$, which is a contradiction.
+               If $-1 < x < 0$, then $|x-1| + |x| + |x+1| = -(x-1) - x + (x + 1) = 2-x$. So, $2-x =
+               x+2$ and $x=0$, which is a contradiction.
+               If $x > 1$, then $|x-1| + |x| + |x+1| = x-1 + x + (x + 1) = 3x$. So, $3x = x+2$ and
+               $x=1$, which is a contradiction.
+               As a result, the only possible values for x are between 0 and 1 and 0 $\leq$ x $\leq$
+               1.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |+
+          I'll case-split on where `x` lies relative to the critical points $-1, 0, 1$, using `nra` with the hypothesis on each branch. Let me first check what `nra` can do with the hypothesis.
+
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: About Rabs_left.
+          - name: SearchRocq
+            args:
+              command: SearchPattern (Rabs 0 = 0).
+          - name: SearchRocq
+            args:
+              command: Search Rabs_left1.
+          - name: SearchRocq
+            args:
+              command: Search Rabs_right.
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3944
+        output_tokens: 1551
+        cached_input_tokens: 3328
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 3944
+      input_tokens_details:
+        cached_tokens: 3328
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 1551
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 5495
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: About Rabs_left.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Rabs_left : forall r : R, r < 0 -> Rabs r = - r
+
+            Rabs_left is not universe polymorphic
+            Arguments Rabs_left r%R_scope _
+            Rabs_left is opaque
+            Expands to: Constant Stdlib.Reals.Rbasic_fun.Rabs_left
+            Declared in library Stdlib.Reals.Rbasic_fun, line 323, characters 6-15
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: SearchPattern (Rabs 0 = 0).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          'Rabs_R0: Rabs 0 = 0'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: Search Rabs_left1.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: Search Rabs_right.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1 :
+              forall x : R,
+              Rabs (x - 1) + Rabs x + Rabs (x + 1) = x + 2 ->
+              0 <= x /\ x <= 1.
+            ```
+
+            ## Informal statement
+
+            Show that for any real number $x$, if $|x-1| + |x| + |x+1| = x + 2$, then $0 \leq x
+               \leq 1$.
+
+            ## Informal proof sketch
+
+            If $x \leq -1$, then $|x-1| + |x| + |x+1| = -(x-1) - x - (x + 1) = -3x$. So, $-3x =
+               x+2$ and $x=-\frac{1}{2}$, which is a contradiction.
+               If $-1 < x < 0$, then $|x-1| + |x| + |x+1| = -(x-1) - x + (x + 1) = 2-x$. So, $2-x =
+               x+2$ and $x=0$, which is a contradiction.
+               If $x > 1$, then $|x-1| + |x| + |x+1| = x-1 + x + (x + 1) = 3x$. So, $3x = x+2$ and
+               $x=1$, which is a contradiction.
+               As a result, the only possible values for x are between 0 and 1 and 0 $\leq$ x $\leq$
+               1.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |+
+              I'll case-split on where `x` lies relative to the critical points $-1, 0, 1$, using `nra` with the hypothesis on each branch. Let me first check what `nra` can do with the hypothesis.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: About Rabs_left.
+              - name: SearchRocq
+                args:
+                  command: SearchPattern (Rabs 0 = 0).
+              - name: SearchRocq
+                args:
+                  command: Search Rabs_left1.
+              - name: SearchRocq
+                args:
+                  command: Search Rabs_right.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About Rabs_left.
+          result: |-
+            Rabs_left : forall r : R, r < 0 -> Rabs r = - r
+
+            Rabs_left is not universe polymorphic
+            Arguments Rabs_left r%R_scope _
+            Rabs_left is opaque
+            Expands to: Constant Stdlib.Reals.Rbasic_fun.Rabs_left
+            Declared in library Stdlib.Reals.Rbasic_fun, line 323, characters 6-15
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: SearchPattern (Rabs 0 = 0).
+          result: 'Rabs_R0: Rabs 0 = 0'
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search Rabs_left1.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search Rabs_right.
+          result: (Rocq returned no output for this command.)
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |+
+          Let me search for `Rabs_right` and `Rabs_pos_eq`, and also check what tactics could decide the case-split directly.
+
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: SearchPattern (Rabs _ = _).
+          - name: SearchRocq
+            args:
+              command: Search Rabs_pos_eq.
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4310
+        output_tokens: 176
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 4310
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 176
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 4486
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: SearchPattern (Rabs _ = _).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Rabs_Rabsolu: forall x : R, Rabs (Rabs x) = Rabs x
+            Rabs_Ropp: forall x : R, Rabs (- x) = Rabs x
+            Rabs_R0: Rabs 0 = 0
+            Rabs_inv: forall r : R, Rabs (/ r) = / Rabs r
+            Rabs_minus_sym: forall x y : R, Rabs (x - y) = Rabs (y - x)
+            Rabs_R1: Rabs 1 = 1
+            Rabs_Zabs: forall z : Z, Rabs (IZR z) = IZR (Z.abs z)
+            Rabs_mult: forall x y : R, Rabs (x * y) = Rabs x * Rabs y
+            Rabs_right: forall r : R, r >= 0 -> Rabs r = r
+            Rabs_pos_eq: forall x : R, 0 <= x -> Rabs x = x
+            Rsqr_eq_abs_0: forall x y : R, x² = y² -> Rabs x = Rabs y
+            Rabs_left: forall r : R, r < 0 -> Rabs r = - r
+            Rabs_left1: forall a : R, a <= 0 -> Rabs a = - a
+            Rabs_Rinv_depr: forall r : R, r <> 0 -> Rabs (/ r) = / Rabs r
+            pow_1_abs: forall n : nat, Rabs ((-1) ^ n) = 1
+            Rtrigo_facts.sin_cos_Rabs: forall x : R, Rabs (sin x) = sqrt (1 - (cos x)²)
+            Rtrigo_facts.cos_sin_Rabs: forall x : R, Rabs (cos x) = sqrt (1 - (sin x)²)
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              command: Search Rabs_pos_eq.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1 :
+              forall x : R,
+              Rabs (x - 1) + Rabs x + Rabs (x + 1) = x + 2 ->
+              0 <= x /\ x <= 1.
+            ```
+
+            ## Informal statement
+
+            Show that for any real number $x$, if $|x-1| + |x| + |x+1| = x + 2$, then $0 \leq x
+               \leq 1$.
+
+            ## Informal proof sketch
+
+            If $x \leq -1$, then $|x-1| + |x| + |x+1| = -(x-1) - x - (x + 1) = -3x$. So, $-3x =
+               x+2$ and $x=-\frac{1}{2}$, which is a contradiction.
+               If $-1 < x < 0$, then $|x-1| + |x| + |x+1| = -(x-1) - x + (x + 1) = 2-x$. So, $2-x =
+               x+2$ and $x=0$, which is a contradiction.
+               If $x > 1$, then $|x-1| + |x| + |x+1| = x-1 + x + (x + 1) = 3x$. So, $3x = x+2$ and
+               $x=1$, which is a contradiction.
+               As a result, the only possible values for x are between 0 and 1 and 0 $\leq$ x $\leq$
+               1.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |+
+              I'll case-split on where `x` lies relative to the critical points $-1, 0, 1$, using `nra` with the hypothesis on each branch. Let me first check what `nra` can do with the hypothesis.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: About Rabs_left.
+              - name: SearchRocq
+                args:
+                  command: SearchPattern (Rabs 0 = 0).
+              - name: SearchRocq
+                args:
+                  command: Search Rabs_left1.
+              - name: SearchRocq
+                args:
+                  command: Search Rabs_right.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About Rabs_left.
+          result: |-
+            Rabs_left : forall r : R, r < 0 -> Rabs r = - r
+
+            Rabs_left is not universe polymorphic
+            Arguments Rabs_left r%R_scope _
+            Rabs_left is opaque
+            Expands to: Constant Stdlib.Reals.Rbasic_fun.Rabs_left
+            Declared in library Stdlib.Reals.Rbasic_fun, line 323, characters 6-15
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: SearchPattern (Rabs 0 = 0).
+          result: 'Rabs_R0: Rabs 0 = 0'
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search Rabs_left1.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search Rabs_right.
+          result: (Rocq returned no output for this command.)
+        - role: assistant
+          answer:
+            mode: null
+            content: |+
+              Let me search for `Rabs_right` and `Rabs_pos_eq`, and also check what tactics could decide the case-split directly.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: SearchPattern (Rabs _ = _).
+              - name: SearchRocq
+                args:
+                  command: Search Rabs_pos_eq.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: SearchPattern (Rabs _ = _).
+          result: |-
+            Rabs_Rabsolu: forall x : R, Rabs (Rabs x) = Rabs x
+            Rabs_Ropp: forall x : R, Rabs (- x) = Rabs x
+            Rabs_R0: Rabs 0 = 0
+            Rabs_inv: forall r : R, Rabs (/ r) = / Rabs r
+            Rabs_minus_sym: forall x y : R, Rabs (x - y) = Rabs (y - x)
+            Rabs_R1: Rabs 1 = 1
+            Rabs_Zabs: forall z : Z, Rabs (IZR z) = IZR (Z.abs z)
+            Rabs_mult: forall x y : R, Rabs (x * y) = Rabs x * Rabs y
+            Rabs_right: forall r : R, r >= 0 -> Rabs r = r
+            Rabs_pos_eq: forall x : R, 0 <= x -> Rabs x = x
+            Rsqr_eq_abs_0: forall x y : R, x² = y² -> Rabs x = Rabs y
+            Rabs_left: forall r : R, r < 0 -> Rabs r = - r
+            Rabs_left1: forall a : R, a <= 0 -> Rabs a = - a
+            Rabs_Rinv_depr: forall r : R, r <> 0 -> Rabs (/ r) = / Rabs r
+            pow_1_abs: forall n : nat, Rabs ((-1) ^ n) = 1
+            Rtrigo_facts.sin_cos_Rabs: forall x : R, Rabs (sin x) = sqrt (1 - (cos x)²)
+            Rtrigo_facts.cos_sin_Rabs: forall x : R, Rabs (cos x) = sqrt (1 - (sin x)²)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search Rabs_pos_eq.
+          result: (Rocq returned no output for this command.)
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "I'll use trichotomy: `x < -1`, or `x = -1`, or `-1 < x < 0`, etc. Actually, let me reason\
+          \ carefully with the absolute values and complete the case split over the four regions: `x <=\
+          \ -1`, `-1 <= x <= 0`, `0 <= x <= 1`, `x >= 1`. In the middle region (`0<=x<=1`) we're done.\
+          \ In the other regions, contradiction.\n\nLet me set up the case split using `Rle_lt_or_eq_dec`\
+          \ or just use `nra` after rewriting the abs values. Let me draft:\n\n```rocq\nintros x H.\n\
+          destruct (Rtotal_order x (-1)) as [Hx | [Hx | Hx]].\n```\n`Rtotal_order x (-1)` : `x < -1 \\\
+          / x = -1 \\/ x > -1`. Wait, `Rtotal_order` is `forall r1 r2, r1 < r2 \\/ r1 = r2 \\/ r1 > r2`.\n\
+          \nLet me structure cases:\n- `x < -1`: all three abs are negative: `x-1 < -2 < 0`, `x < 0`...\
+          \ wait `x < -1` so `x < 0`, and `x+1 < 0`. So `Rabs(x-1) = -(x-1)`, `Rabs x = -x`, `Rabs(x+1)\
+          \ = -(x+1)`. Rewrite, simplify to `-3x = x+2`, contradiction with `x < -1` via nra.\n\n- `x\
+          \ = -1`: plug in and contradiction via nra.\n\n- `-1 < x < 0`: `x-1 < 0` → `-(x-1)`, `x < 0`\
+          \ → `-x`, `x+1 > 0` → `x+1`. Sum: `-3x + ... ` wait: `-(x-1) - x + (x+1) = 2 - x`. Set `= x+2`,\
+          \ gives `x=0`, contradiction with `x<0`.\n\n- `x = 0`: plug in: `1 + 0 + 1 = 2` and RHS `0+2=2`.\
+          \ OK, fine — this case gives `0<=x<=1`.\n\n- `0 < x < 1`: direct, `0<=x <=1`.\n\n- `x = 1`:\
+          \ plug in, `0+1+2=3=3`. OK, fine.\n\n- `x > 1`: `x-1>0`→`x-1`, `x>0`→`x`, `x+1>0`→`x+1`. Sum\
+          \ `3x = x+2` → `x=1`, contradiction with `x>1`.\n\nThis is a lot of cases. There might be simpler:\
+          \ use `nra` with abs rewritten. Actually maybe I can use total ordering splits and `nra` to\
+          \ handle everything.\n\nLet me try a cleaner approach. The key insight: on each region, rewrite\
+          \ each `Rabs` with `Rabs_left`, `Rabs_pos_eq`, or `Rabs_right`. Then `nra` handles the resulting\
+          \ nonlinear-free linear goals.\n\nLet me draft the full proof:\n\n```rocq\nintros x H.\ndestruct\
+          \ (Rtotal_order x (-1)) as [H1 | [H1 | H1]].\n- (* x < -1 *)\n  rewrite Rabs_left, Rabs_left,\
+          \ Rabs_left in H.\n  ... nra.\n```\n\nWait, order matters. Let me be systematic. Actually, maybe\
+          \ a better strategy: since the equation and conclusion are both linear in the region, `nra`\
+          \ could decide everything if I feed it the rewritten form. Let me write each branch.\n\nFor\
+          \ `x < -1`:\n`x - 1 < 0`, `x < 0`, `x + 1 < 0`. All left.\n```rocq\n  assert (Hxa : Rabs (x\
+          \ - 1) = -(x - 1)) by (apply Rabs_left; nra).\n  assert (Hxb : Rabs x = -x) by (apply Rabs_left;\
+          \ nra).\n  assert (Hxc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).\n  rewrite Hxa,\
+          \ Hxb, Hxc in H.\n  nra.\n```\n\nThat's verbose but fine. Let me do this for all cases. Actually\
+          \ let me check whether `nra` handles arithmetic like `-(x-1) - x - (x+1) = x + 2` and `x < -1`\
+          \ contradiction — yes, linear, nra handles.\n\nLet me write the whole thing. I'll use `Rtotal_order`\
+          \ splits. Let me structure on the interval [0,1]:\n\nActually simpler split approach: use `Rlt_le_dec`\
+          \ / `not_Rlt`... Let me just do trichotomy on `x <= 0` and on `x >= 1`. I can use `Rle_or_gt`:\n\
+          \n`Rle_or_gt x 0` : `x <= 0 \\/ 0 < x`.\n`Rle_or_gt 1 x` : `1 <= x \\/ x < 1`.\n\nCombine:\n\
+          - `x <= 0` and `1 <= x`: implies `x=0`... hmm, hard to handle directly.\n\nLet me just use `Rtotal_order`\
+          \ twice:\nCase 1: `x <= -1` (via `x < -1 or x = -1`).\nCase 2: `-1 < x <= 0` (via `x < 0 or\
+          \ x = 0`, and `-1 < x`).\nCase 3: `0 < x < 1`.\nCase 4: `x = 1`.\nCase 5: `x > 1`.\n\nCases\
+          \ 3 and 4 give the conclusion directly. Others give contradictions.\n\nThe cleanest may be to\
+          \ use `Require Import` — wait imports only have `Reals`. `nra` and `lra` should be available\
+          \ (they're tactics in the core). Let me write it.\n\nLet me use `Rtotal_order` decomposition:\n\
+          \n```rocq\nintros x H.\ndestruct (Rtotal_order x (-1)) as [Hlt | [Heq | Hgt]].\n```\n- `x <\
+          \ -1`: contradiction branch.\n- `x = -1`: contradiction branch.\n- `x > -1`: here `x > -1`,\
+          \ and destruct `Rtotal_order x 0`:\n\n```rocq\n  destruct (Rtotal_order x 0) as [Hlt0 | [Heq0\
+          \ | Hgt0]].\n```\n  - `-1 < x < 0`: contradiction (x<0 branch).\n  - `x = 0`: conclusion `0\
+          \ <= 0 <= 1`.\n  - `x > 0`: destruct `Rtotal_order x 1`:\n    - `0 < x < 1`: conclusion.\n \
+          \   - `x = 1`: conclusion.\n    - `x > 1`: contradiction.\n\nLet me write it fully:\n\n```rocq\n\
+          intros x H.\ndestruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].\n- (* x < -1 *)\n\
+          \  assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).\n  assert (Hb : Rabs x =\
+          \ -x) by (apply Rabs_left; nra).\n  assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left;\
+          \ nra).\n  rewrite Ha, Hb, Hc in H.\n  nra.\n- (* x = -1 *)\n  subst x. simpl in H. nra.\n-\
+          \ (* x > -1 *)\n  destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].\n  + (* -1 < x < 0\
+          \ *)\n    assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).\n    assert (Hb :\
+          \ Rabs x = -x) by (apply Rabs_left; nra).\n    assert (Hc : Rabs (x + 1) = x + 1) by (apply\
+          \ Rabs_pos_eq; nra).\n    rewrite Ha, Hb, Hc in H.\n    nra.\n  + (* x = 0 *)\n    subst x.\
+          \ simpl in H. nra.\n  + (* x > 0 *)\n    destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].\n\
+          \    * (* 0 <= x < 1 *) split; nra.\n    * (* x = 1 *) subst x. split; nra.\n    * (* x > 1\
+          \ *)\n      assert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).\n      assert (Hb\
+          \ : Rabs x = x) by (apply Rabs_pos_eq; nra).\n      assert (Hc : Rabs (x + 1) = x + 1) by (apply\
+          \ Rabs_pos_eq; nra).\n      rewrite Ha, Hb, Hc in H.\n      nra.\n```\n\nWait in case `x = 0`,\
+          \ `simpl` will reduce `Rabs 0`, `Rabs (0-1) = Rabs (-1)`, `Rabs 1`. Does `simpl` compute `Rabs\
+          \ (-1)`? `Rabs (-1) = -(-1) = 1` probably requires `Rabs_left` or similar; `simpl` might not\
+          \ fully reduce. Safer to use nra-based rewrite or just assert. Actually for `x=0`:\n\n`Rabs\
+          \ (0 - 1) = Rabs (-1)`, need = 1. `Rabs (-1) = -(-1) = 1` via `Rabs_left` (-1 < 0). And `Rabs\
+          \ 1 = 1` via `Rabs_pos_eq`. And `Rabs 0 = 0` via `Rabs_R0`.\n\nSo:\n```rocq\n  + (* x = 0 *)\n\
+          \    subst x.\n    rewrite Rabs_R0, Rabs_left, Rabs_pos_eq in H.\n    ...\n```\nOrder: `Rabs\
+          \ (x - 1)` becomes `Rabs (0 - 1) = Rabs (-1)`. Apply `Rabs_left` with `Rabs_left (-1)`. Actually\
+          \ `rewrite Rabs_left` will match the innermost... let me just rewrite specific subterms.\n\n\
+          Alternatively, simplest: `simpl`. Let me think: `Rbasic_fun.Rabs` is defined via match? Actually\
+          \ `Rabs` is defined as `Rabs = fun r => match Rcase_abs r with left h => -r | right h => r end`.\
+          \ So `simpl` may reduce `Rabs 0`, `Rabs 1`, `Rabs (-1)`.\n\nLet me not rely on simpl. For x=0:\n\
+          ```rocq\nsubst x.\nassert (Ha : Rabs (-1) = 1) by (apply Rabs_left; nra).\nassert (Hb : Rabs\
+          \ 0 = 0) by nra.\nassert (Hc : Rabs 1 = 1) by (apply Rabs_pos_eq; nra).\nrewrite Ha, Hb, Hc\
+          \ in H.\nnra.\n```\nHmm but the expression is `Rabs (0-1) + Rabs 0 + Rabs (0+1)`. `0-1 = -1`?\
+          \ In R, `0 - 1 = -1`. `nra`/`ring` knows. `rewrite Ha` rewrites `Rabs (-1)`. But the goal has\
+          \ `Rabs (0 - 1)`, not `Rabs (-1)`. Need `replace (0 - 1) with (-1)` first. Or use `ring` to\
+          \ transform.\n\nSimpler: `replace (Rabs (0 - 1) + Rabs 0 + Rabs (0 + 1)) with (Rabs (-1) + Rabs\
+          \ 0 + Rabs 1) in H by nra.` Hmm nra can't rewrite Rabs.\n\nAlternative: rewrite subterms in\
+          \ H directly:\n```rocq\nsubst x.\nrewrite Rabs_left in H by nra.  (* rewrites Rabs (0-1)? *)\n\
+          ```\nHmm `Rabs_left (0-1)` gives `Rabs (0-1) = -(0-1)` if `0-1 < 0`. Then `-(0-1) = 1`. But\
+          \ the rewrite target is `Rabs (0 - 1)` which matches `Rabs (0-1)`. `Rabs_left : forall r, r\
+          \ < 0 -> Rabs r = - r`. With `r := 0-1`, yes matches. So:\n\n```rocq\nsubst x.\nrewrite Rabs_left\
+          \ in H by nra.   (* Rabs (0-1) => -(0-1) *)\nrewrite Rabs_R0 in H.             (* Rabs 0 =>\
+          \ 0 *)\nrewrite Rabs_pos_eq in H by nra.  (* Rabs (0+1) => 0+1 *)\nnra.\n```\n\nWait `Rabs left`\
+          \ rewrites the FIRST occurrence from the left... The term `Rabs (0-1) + Rabs 0 + Rabs (0+1)`.\
+          \ `rewrite Rabs_left` rewrites the first matching subterm in the rewrite direction, which is\
+          \ `Rabs (0-1)`. Good. Then `rewrite Rabs_R0` rewrites `Rabs 0`. Then `rewrite Rabs_pos_eq in\
+          \ H by nra` rewrites `Rabs (0+1)` (typecheck `0+1 >= 0` via nra). Then nra.\n\nActually careful:\
+          \ `Rabs_pos_eq : forall x, 0 <= x -> Rabs x = x`. Rewriting `Rabs (0+1)` → `0+1`. nra for side\
+          \ condition `0 <= 0+1`. Good.\n\nSimilarly for x = -1:\n`Rabs (-2) + Rabs (-1) + Rabs 0 = -1\
+          \ + 2`... let's compute: `x = -1`: `x-1=-2`, `x=-1`, `x+1=0`. Abs: 2 + 1 + 0 = 3. RHS = -1+2\
+          \ = 1. Contradiction, nra.\n\n```rocq\nsubst x.\nrewrite Rabs_left in H by nra.   (* Rabs (-2)\
+          \ *)\nrewrite Rabs_left in H by nra.   (* Rabs (-1) *)\nrewrite Rabs_R0 in H.            (*\
+          \ Rabs 0 *)\nnra.\n```\nWait after subst, `Rabs (-1 - 1)`. `-1 - 1 = -2`, Rabs_left matches\
+          \ `Rabs (-1-1)`, fine. Then `Rabs (x + 1)` = `Rabs 0`, use Rabs_R0. But ordering: the expression\
+          \ `Rabs (x-1) + Rabs x + Rabs (x+1)`. After subst: `Rabs (-1 - 1) + Rabs (-1) + Rabs (0)`. First\
+          \ rewrite Rabs_left on `Rabs (-1-1)`. Then next `rewrite Rabs_left` — would it hit `Rabs (-1)`\
+          \ or would it try `Rabs (-1-1)` again? It rewrites from left each time but the leftmost is already\
+          \ rewritten. Hmm, actually `rewrite` rewrites all occurrences of the pattern, not just leftmost,\
+          \ unless given specific. Let me just be careful and rewrite each.\n\nActually a simpler approach\
+          \ for the equality cases: use `assert` with `nra` divergence. Hmm.\n\nLet me reconsider: maybe\
+          \ I don't need to rewrite at all — I can let `nra` not handle Rabs. So I do need rewrites.\n\
+          \nAlternative cleaner: use `lra`? No, same issue with Rabs.\n\nLet me just rewrite each Rabs\
+          \ occurrence explicitly using its subterm. After `subst x`, H is:\n`Rabs (-1 - 1) + Rabs (-1)\
+          \ + Rabs (-1 + 1) = -1 + 2`.\n\nFor Rabs of a concrete negative constant, `rewrite Rabs_left\
+          \ in H by nra` rewrites `Rabs (-1-1)` (first match scanning left-to-right — but the arrangement:\
+          \ rewrites happen for ALL matches of pattern `Rabs ?r` with side condition). Hmm, `rewrite Rabs_left`\
+          \ with `by nra` will try to rewrite all subterms of the form `Rabs r` where `r < 0` (nra decides).\
+          \ So it would rewrite both `Rabs (-1-1)` and `Rabs (-1)`, but NOT `Rabs (-1+1)` (since that\
+          \ needs `-1+1 < 0` which is false). Then separately rewrite `Rabs (-1+1)`.\n\n```rocq\nsubst\
+          \ x.\nrewrite Rabs_left in H by nra.   (* rewrites both negative ones *)\nrewrite Rabs_pos_eq\
+          \ in H by nra. (* rewrites Rabs (-1+1) since >= 0 *)\nnra.\n```\nWait `-1+1 = 0`, `Rabs_pos_eq`\
+          \ needs `0 <= -1+1`. nra proves. Good. Then H becomes `(-(-1-1)) + (-(-1)) + (0) = 1` etc. nra\
+          \ closes. \n\nFor x = 0:\n```rocq\nsubst x.\nrewrite Rabs_left in H by nra.   (* Rabs (0-1)\
+          \ *)\nrewrite Rabs_R0 in H.\nrewrite Rabs_pos_eq in H by nra. (* Rabs (0+1) *)\nnra.\n```\n\
+          Hmm wait `rewrite Rabs_left in H by nra` rewrites all matches `Rabs r` with `r<0`. After subst\
+          \ x=0: `Rabs (0-1) + Rabs 0 + Rabs (0+1)`. `0-1 < 0` yes → rewritten. `0 < 0`? No. `0+1 < 0`?\
+          \ No. Good, only first one rewritten. Then Rabs_R0 kills `Rabs 0`. Then Rabs_pos_eq rewrites\
+          \ `Rabs (0+1)` since `Rabs 0` already gone. Good.\n\nFor the `x < -1` branch, I rewrite Rabs_left\
+          \ thrice (all three abs are negative):\n`x - 1 < 0` (since x < -1), `x < 0`, `x+1 < 0`. So `rewrite\
+          \ Rabs_left in H by nra` rewrites all three at once. Then nra.\n\nFor `-1 < x < 0` branch: `x-1\
+          \ < 0`, `x < 0`, `x+1 > 0`. So:\n```rocq\nrewrite Rabs_left in H by nra.   (* Rabs(x-1), Rabs\
+          \ x *)\nrewrite Rabs_pos_eq in H by nra. (* Rabs(x+1) *)\nnra.\n```\n`Rabs_left` with `by nra`:\
+          \ side conditions `x-1 < 0` and `x < 0` both provable (using -1<x<0). Good.\n\nFor `x > 1`:\
+          \ all three positive:\n```rocq\nrewrite Rabs_pos_eq in H by nra.\nnra.\n```\n\nFor conclusion\
+          \ branches (`0 < x < 1`, `x=1`, `x=0`): just `split; nra.` or `nra`.\n\nWait in the trichotomy\
+          \ `Rtotal_order x 1` under `x > 0`:\n- `x < 1` (and x>0): conclusion `0 <= x /\\ x <= 1` — `split;\
+          \ nra.`\n- `x = 1`: `subst x; split; nra.`\n- `x > 1`: contradiction branch.\n\nGreat. Let me\
+          \ assemble the full script.\n\nOne concern: `nra` on the contradicting branches with intro part.\
+          \ E.g. in `x < -1` branch after rewrite: `H : - (x - 1) + - x + - (x+1) = x + 2` and hypothesis\
+          \ `x < -1`. nra should derive false (contradiction). Actually nra will show the goal is contradiction?\
+          \ The goal is `0 <= x /\\ x <= 1`. From H and x<-1, nra derives a contradiction (since -3x =\
+          \ x+2 → x = -1/2, contradicting x < -1). nra should close the goal entirely. Let's trust nra.\n\
+          \nLet me also double check: in the `x = -1` branch after subst, we need rewriting. Fine.\n\n\
+          Let me write the final proof.\n\nActually one concern about `destruct (Rtotal_order x (-1))`:\
+          \ type is `x < -1 \\/ x = -1 \\/ x > -1`? `Rtotal_order : forall r1 r2 : R, r1 < r2 \\/ r1 =\
+          \ r2 \\/ r1 > r2`. With r1=x, r2=-1: gives `x < -1 \\/ x = -1 \\/ x > -1`. Yes.\n\nThe conclusion\
+          \ `0 <= x /\\ x <= 1` — I'll `split`.\n- In `-1 < x < 0` branch, contradiction, just `nra` after\
+          \ rewrites.\n- In `x = 0` branch, `subst x; rewrite...; nra.` gives contradiction (RHS 0+2=2,\
+          \ LHS = 1+0+1=2 — wait, that's NOT a contradiction!). \n\nHold on. x=0: `Rabs(0-1)+Rabs 0+Rabs(0+1)\
+          \ = 0 + 2` → `1+0+1 = 2`. That's TRUE. So no contradiction. And conclusion `0<=0<=1` is the\
+          \ desired result! So in x=0 branch I should prove the conclusion, not derive contradiction.\n\
+          \nSo for x=0: `subst x; split; nra.` — we don't even need the equation H. Conclusion `0 <= 0\
+          \ /\\ 0 <= 1`. nra. Good, simpler.\n\nSimilarly x=-1 branch: `Rabs(-2)+Rabs(-1)+Rabs 0 = 1`.\
+          \ LHS=3, RHS=1. Contradiction. That branch needs the rewriting. Fine.\n\nLet me also reconsider:\
+          \ after `destruct (Rtotal_order x 0)` in the `x > -1` branch:\n- `x < 0` (and -1<x): contradiction\
+          \ branch → rewrite abs & nra.\n- `x = 0`: `subst x; split; nra.` Wait but there's hypothesis\
+          \ `Hgtm1 : x > -1` in context, fine. Goal conclusion.\n\nActually wait, careful: I named the\
+          \ branch `Heq0`. `subst x.` may not work if x is a forall-introduced variable? `intros x H`\
+          \ introduces x. subst should work. Actually `subst x` requires x to be a local variable name\
+          \ that equals a term. If we have `Heq0 : x = 0`, subst tries to find variable `x`? Hmm, `subst\
+          \ x` substitutes x using an equality of form `x = ...` or `... = x`. Here `Heq0 : x = 0`, so\
+          \ `subst x` will replace all x with 0 using Heq0. Good.\n\nBut actually in `Rtotal_order`, the\
+          \ second branch is `x = 0`. Yes.\n\nSimilarly third `x > 1` etc.\n\nLet me also handle: in the\
+          \ `x > -1` with `0 < x` and then `Rtotal_order x 1`:\n- `x < 1` → conclusion `split; nra.`\n\
+          - `x = 1` → `subst x; split; nra.`\n- `x > 1` → rewrite & nra.\n\nFull script:\n\n```rocq\n\
+          intros x H.\ndestruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].\n- rewrite Rabs_left\
+          \ in H by nra.\n  nra.\n- subst x.\n  rewrite Rabs_left in H by nra.\n  rewrite Rabs_pos_eq\
+          \ in H by nra.\n  nra.\n- destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].\n  + rewrite\
+          \ Rabs_left in H by nra.\n    rewrite Rabs_pos_eq in H by nra.\n    nra.\n  + subst x. split;\
+          \ nra.\n  + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].\n    * split; nra.\n    *\
+          \ subst x. split; nra.\n    * rewrite Rabs_pos_eq in H by nra.\n      nra.\n```\n\nWait, in\
+          \ branch `-1 < x < 0`, `rewrite Rabs_left in H by nra` — side conditions: Rabs(x-1) needs x-1<0\
+          \ (true since x<0), Rabs(x) needs x<0 (true). But also Rabs(x+1) needs x+1<0 — is x+1<0 from\
+          \ -1<x<0? x+1>0 actually. So nra fails to auto-prove the x+1 instance, so `rewrite Rabs_left`\
+          \ with `by nra` won't rewrite that one (fail per-instance). Does `rewrite ... by tactic` fail\
+          \ overall if one instance's side condition can't be proved? Let me think. `rewrite H in G by\
+          \ tac` — if there are multiple matches, I believe it applies to all matches; for each, if side\
+          \ condition (the `by tac` proves it) succeeds then rewrite, else... Actually the behavior: `rewrite\
+          \ H in G by tac` where H has side conditions — it tries tac to solve each side condition; if\
+          \ any side condition fails, I think the whole rewrite fails? Or skips? \n\nHmm. This could be\
+          \ an issue. To be safe, let me rewrite each occurrence separately with exact subterms, being\
+          \ explicit.\n\nFor `-1 < x < 0` branch:\n```rocq\nassert (Ha : Rabs (x - 1) = -(x - 1)) by (apply\
+          \ Rabs_left; nra).\nassert (Hb : Rabs x = -x) by (apply Rabs_left; nra).\nassert (Hc : Rabs\
+          \ (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).\nrewrite Ha, Hb, Hc in H.\nnra.\n```\n\nThat's\
+          \ safe. Let me do the explicit approach for all branches to avoid rewrite-matching ambiguity.\n\
+          \nFor `x < -1`:\n```rocq\nassert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).\n\
+          assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).\nassert (Hc : Rabs (x + 1) = -(x + 1))\
+          \ by (apply Rabs_left; nra).\nrewrite Ha, Hb, Hc in H.\nnra.\n```\n\nFor `x = -1` branch, after\
+          \ subst x:\n```rocq\nsubst x.\nrewrite Rabs_left in H by nra.  (* Rabs(-1-1) *)\n```\nHmm still\
+          \ ambiguity. Let me do explicit asserts too:\n```rocq\nsubst x.\nassert (Ha : Rabs (-1 - 1)\
+          \ = -(-1 - 1)) by (apply Rabs_left; nra).\nassert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left;\
+          \ nra).\nassert (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).\nrewrite Ha, Hb,\
+          \ Hc in H.\nnra.\n```\nWait `Rabs_pos_eq` for `Rabs (-1+1)`: `-1+1 = 0`, `0 <= -1+1` provable\
+          \ by nra. Good.\n\nFor `x = 0` branch: conclusion directly, `subst x; split; nra.`\n\nFor `x\
+          \ > 1`:\n```rocq\nassert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).\nassert (Hb\
+          \ : Rabs x = x) by (apply Rabs_pos_eq; nra).\nassert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq;\
+          \ nra).\nrewrite Ha, Hb, Hc in H.\nnra.\n```\n\nNow, in branch `-1 < x < 0`, after contradictions\
+          \ nra closes.\n\nLet me also double check nra can derive contradiction in these branches: e.g.,\
+          \ `x < -1`, H: `-(x-1)-x-(x+1) = x+2`. This implies `-3x = x+2` → `-4x = 2` → `x = -1/2`, contradicting\
+          \ `x < -1`. nra handles linear. Yes.\n\nFor x=-1 branch: H: `1+1+0=1` → `2=1` contradiction?\
+          \ H is `-(-1-1) + -(-1) + (0)`... let me compute: `-(-1-1) = -(-2) = 2`, `-(-1) = 1`, `-1+1\
+          \ = 0`. Sum=3, RHS=x+2 = -1+2=1. H: `2+1+0 = 1` → `3=1` contradiction. Good.\n\nFor `x > 1`:\
+          \ H: `(x-1)+x+(x+1) = x+2` → `3x = x+2` → `2x = 2` → `x=1`, contradict `x>1`. Good.\n\nNow assemble\
+          \ final. I'll put `split; nra.` for conclusion branches.\n\nLet me finalize.\n\n```rocq\nintros\
+          \ x H.\ndestruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].\n- assert (Ha : Rabs (x\
+          \ - 1) = -(x - 1)) by (apply Rabs_left; nra).\n  assert (Hb : Rabs x = -x) by (apply Rabs_left;\
+          \ nra).\n  assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).\n  rewrite Ha, Hb,\
+          \ Hc in H.\n  nra.\n- subst x.\n  assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by (apply Rabs_left;\
+          \ nra).\n  assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).\n  assert (Hc : Rabs (-1\
+          \ + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).\n  rewrite Ha, Hb, Hc in H.\n  nra.\n- destruct\
+          \ (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].\n  + assert (Ha : Rabs (x - 1) = -(x - 1)) by\
+          \ (apply Rabs_left; nra).\n    assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).\n    assert\
+          \ (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).\n    rewrite Ha, Hb, Hc in H.\n \
+          \   nra.\n  + subst x. split; nra.\n  + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].\n\
+          \    * split; nra.\n    * subst x. split; nra.\n    * assert (Ha : Rabs (x - 1) = x - 1) by\
+          \ (apply Rabs_pos_eq; nra).\n      assert (Hb : Rabs x = x) by (apply Rabs_pos_eq; nra).\n \
+          \     assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).\n      rewrite Ha, Hb,\
+          \ Hc in H.\n      nra.\n```\n\nThis looks good. Let me submit.I'll prove this by trichotomy\
+          \ case-splitting on the intervals determined by $-1, 0, 1$, rewriting each `Rabs` explicitly\
+          \ per branch, and closing with `nra`.\n\nIn the `0 <= x <= 1` middle intervals the conclusion\
+          \ follows directly; in the outer intervals the equation contradicts the interval bounds.\n\n\
+          ```rocq\nintros x H.\ndestruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].\n- assert\
+          \ (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).\n  assert (Hb : Rabs x = -x) by\
+          \ (apply Rabs_left; nra).\n  assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).\n\
+          \  rewrite Ha, Hb, Hc in H.\n  nra.\n- subst x.\n  assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by\
+          \ (apply Rabs_left; nra).\n  assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).\n  assert\
+          \ (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).\n  rewrite Ha, Hb, Hc in H.\n \
+          \ nra.\n- destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].\n  + assert (Ha : Rabs (x -\
+          \ 1) = -(x - 1)) by (apply Rabs_left; nra).\n    assert (Hb : Rabs x = -x) by (apply Rabs_left;\
+          \ nra).\n    assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).\n    rewrite Ha,\
+          \ Hb, Hc in H.\n    nra.\n  + subst x. split; nra.\n  + destruct (Rtotal_order x 1) as [Hlt1\
+          \ | [Heq1 | Hgt1]].\n    * split; nra.\n    * subst x. split; nra.\n    * assert (Ha : Rabs\
+          \ (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).\n      assert (Hb : Rabs x = x) by (apply Rabs_pos_eq;\
+          \ nra).\n      assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).\n      rewrite\
+          \ Ha, Hb, Hc in H.\n      nra.\n```"
+        tool_calls: []
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4871
+        output_tokens: 7865
+        cached_input_tokens: 3840
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 11
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 4871
+      input_tokens_details:
+        cached_tokens: 3840
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 7865
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 12736
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x H.
+                destruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].
+                - assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).
+                  assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).
+                  assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).
+                  rewrite Ha, Hb, Hc in H.
+                  nra.
+                - subst x.
+                  assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by (apply Rabs_left; nra).
+                  assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).
+                  assert (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).
+                  rewrite Ha, Hb, Hc in H.
+                  nra.
+                - destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].
+                  + assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).
+                    assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).
+                    assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).
+                    rewrite Ha, Hb, Hc in H.
+                    nra.
+                  + subst x. split; nra.
+                  + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].
+                    * split; nra.
+                    * subst x. split; nra.
+                    * assert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).
+                      assert (Hb : Rabs x = x) by (apply Rabs_pos_eq; nra).
+                      assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).
+                      rewrite Ha, Hb, Hc in H.
+                      nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x H.
+          - destruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].
+          - '- assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+          - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+          - 'assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).'
+          - rewrite Ha, Hb, Hc in H.
+          - nra.
+          - '- subst x.'
+          - 'assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by (apply Rabs_left; nra).'
+          - 'assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).'
+          - 'assert (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).'
+          - rewrite Ha, Hb, Hc in H.
+          - nra.
+          - '- destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].'
+          - '+ assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+          - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+          - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+          - rewrite Ha, Hb, Hc in H.
+          - nra.
+          - + subst x. split; nra.
+          - + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].
+          - '* split; nra.'
+          - '* subst x. split; nra.'
+          - '* assert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).'
+          - 'assert (Hb : Rabs x = x) by (apply Rabs_pos_eq; nra).'
+          - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+          - rewrite Ha, Hb, Hc in H.
+          - nra.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/algebra/algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1.v
+              theorem_name: algebra_absxm1pabsxpabsxp1eqxp2_0leqxleq1
+              tactics:
+                - intros x H.
+                - destruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].
+                - '- assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+                - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+                - 'assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).'
+                - rewrite Ha, Hb, Hc in H.
+                - nra.
+                - '- subst x.'
+                - 'assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by (apply Rabs_left; nra).'
+                - 'assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).'
+                - 'assert (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).'
+                - rewrite Ha, Hb, Hc in H.
+                - nra.
+                - '- destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].'
+                - '+ assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+                - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+                - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+                - rewrite Ha, Hb, Hc in H.
+                - nra.
+                - + subst x. split; nra.
+                - + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].
+                - '* split; nra.'
+                - '* subst x. split; nra.'
+                - '* assert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).'
+                - 'assert (Hb : Rabs x = x) by (apply Rabs_pos_eq; nra).'
+                - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+                - rewrite Ha, Hb, Hc in H.
+                - nra.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - intros x H.
+            - destruct (Rtotal_order x (-1)) as [Hltm1 | [Heqm1 | Hgtm1]].
+            - '- assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+            - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+            - 'assert (Hc : Rabs (x + 1) = -(x + 1)) by (apply Rabs_left; nra).'
+            - rewrite Ha, Hb, Hc in H.
+            - nra.
+            - '- subst x.'
+            - 'assert (Ha : Rabs (-1 - 1) = -(-1 - 1)) by (apply Rabs_left; nra).'
+            - 'assert (Hb : Rabs (-1) = -(-1)) by (apply Rabs_left; nra).'
+            - 'assert (Hc : Rabs (-1 + 1) = -1 + 1) by (apply Rabs_pos_eq; nra).'
+            - rewrite Ha, Hb, Hc in H.
+            - nra.
+            - '- destruct (Rtotal_order x 0) as [Hlt0 | [Heq0 | Hgt0]].'
+            - '+ assert (Ha : Rabs (x - 1) = -(x - 1)) by (apply Rabs_left; nra).'
+            - 'assert (Hb : Rabs x = -x) by (apply Rabs_left; nra).'
+            - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+            - rewrite Ha, Hb, Hc in H.
+            - nra.
+            - + subst x. split; nra.
+            - + destruct (Rtotal_order x 1) as [Hlt1 | [Heq1 | Hgt1]].
+            - '* split; nra.'
+            - '* subst x. split; nra.'
+            - '* assert (Ha : Rabs (x - 1) = x - 1) by (apply Rabs_pos_eq; nra).'
+            - 'assert (Hb : Rabs x = x) by (apply Rabs_pos_eq; nra).'
+            - 'assert (Hc : Rabs (x + 1) = x + 1) by (apply Rabs_pos_eq; nra).'
+            - rewrite Ha, Hb, Hc in H.
+            - nra.
+          finished: true
+          probe: null
+          auto_finished: false

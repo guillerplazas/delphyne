@@ -1,0 +1,2780 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1990_p4 :
+              forall x : R,
+              0 < x ->
+              x^2 - 10*x - 29 <> 0 ->
+              x^2 - 10*x - 45 <> 0 ->
+              x^2 - 10*x - 69 <> 0 ->
+              1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69) = 0 ->
+              x = 13.
+            ```
+
+            ## Informal statement
+
+            Find the positive solution to
+               <center>$\frac 1{x^2-10x-29}+\frac1{x^2-10x-45}-\frac 2{x^2-10x-69}=0$</center> Show
+               that it is 013.
+
+            ## Informal proof sketch
+
+            We could clear out the denominators by multiplying, though that would be
+               unnecessarily tedious.
+
+               To simplify the equation, substitute $a = x^2 - 10x - 29$ (the denominator of the
+               first fraction). We can rewrite the equation as $\frac{1}{a} + \frac{1}{a - 16} -
+               \frac{2}{a - 40} = 0$. Multiplying out the denominators now, we get:
+
+               $(a - 16)(a - 40) + a(a - 40) - 2(a)(a - 16) = 0$
+
+               Simplifying, $-64a + 40 \times 16 = 0$, so $a = 10$. Re-substituting, $10 = x^2 - 10x
+               - 29 \Longleftrightarrow 0 = (x - 13)(x + 3)$. The positive [[root]] is $013$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "Let me work through this. The key idea is to use the substitution $a = x^2-10x-29$.\
+          \ From the equation, multiplying through by the denominators:\n\n$\\frac{1}{a} + \\frac{1}{a-16}\
+          \ - \\frac{2}{a-40} = 0$\n\nMultiplying by $a(a-16)(a-40)$:\n$(a-16)(a-40) + a(a-40) - 2a(a-16)\
+          \ = 0$\n$a^2 - 56a + 640 + a^2 - 40a - 2a^2 + 32a = 0$\n$-64a + 640 = 0$\nSo $a = 10$.\n\nWait,\
+          \ let me recompute: $(a-16)(a-40) = a^2 - 56a + 640$. $a(a-40) = a^2-40a$. $-2a(a-16) = -2a^2+32a$.\
+          \ Sum: $a^2 + a^2 - 2a^2 = 0$, $-56a-40a+32a = -64a$, $+640$. So $640 - 64a = 0$, $a = 10$.\n\
+          \nThen $x^2 - 10x - 29 = 10$, so $x^2 - 10x - 39 = 0$. Hmm, that gives $x = \\frac{10 \\pm \\\
+          sqrt{100+156}}{2} = \\frac{10\\pm\\sqrt{256}}{2} = \\frac{10\\pm 16}{2}$, so $x = 13$ or $x\
+          \ = -3$.\n\nLet me set up the proof in Rocq using `field` and `nra`.\n\n```rocq\nintros x Hx\
+          \ H29 H45 H69 Heq.\n```\n\nThe equation relates the three denominators. Let me introduce $a\
+          \ = x^2-10x-29$ and prove $a = 10$ using `field`. Actually, let me approach by clearing denominators\
+          \ directly.\n\nLet me think about the approach. I'll prove it via `field` with the premises.\n\
+          \nLet me first check: the equation is\n$\\frac{1}{a} + \\frac{1}{a-16} - \\frac{2}{a-40} = 0$\
+          \ where $a = x^2-10x-29$.\n\nDenominators: $a$, $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\n\
+          I can `field` the equation as long as all denominators are nonzero, which is given.\n\nLet me\
+          \ try:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThen I want to derive something. Let\
+          \ me use the facts that $a = x^2-10x-29$, $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\nActually,\
+          \ simpler: field the equation itself, with the denominators as given.\n\nLet me use `field_simplify`\
+          \ or `field` with the hypothesis. Actually, a cleaner path:\n\nThe equation is in the goal...\
+          \ no, it's a hypothesis `Heq`. I want to use it to derive facts about $x$.\n\nLet me write:\n\
+          ```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nNow, the denominators. Let me denote them. From\
+          \ the equation Heq, using field, multiply by the product of denominators:\n\n$(x^2-10x-45)(x^2-10x-69)\
+          \ + (x^2-10x-29)(x^2-10x-69) - 2(x^2-10x-29)(x^2-10x-45) = 0$\n\nLet me have Rocq do this manipulation.\
+          \ `field` should handle it since denominators are nonzero.\n\nActually, let me think about what\
+          \ to prove. We want $x = 13$. \n\nFrom the cleared equation, simplify:\n$(x^2-10x-45)(x^2-10x-69)\
+          \ = u^2 - 114u + 3105$ where $u = x^2-10x$... this gets messy, better let `nra` or `ring` handle\
+          \ it after field.\n\nAlternative: Since we have $Hx : 0 < x$, and we want $x = 13$. Perhaps\
+          \ derive $x^2-10x-39=0$ and then use $x>0$ to pick $x=13$.\n\nWait from $a=10$: $x^2-10x-29=10$,\
+          \ so $x^2-10x-39 = 0$. Then $(x-13)(x+3) = 0$, so $x=13$ or $x=-3$. With $x>0$, $x=13$.\n\n\
+          Let me use `field` to get the polynomial equation. Let me try the field tactic on Heq directly.\n\
+          \nLet me propose a proof attempt using `field` to transform Heq into the polynomial form, then\
+          \ `nra`.\n\nActually let me just clear denominators manually with `field`.\n\nLet me structure:\n\
+          \n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThen rewrite the equation via field. Since denominator\
+          \ products nonzero, field can deduce the numerator zero. Let me use:\n\n```rocq\nfield_simplify_eq\
+          \ in Heq.\n```\n\nHmm, `field_simplify_eq` might produce subgoals. Let me try `field in Heq`.\n\
+          \nLet me try the script:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield in Heq.\nnra.\n```\n\n\
+          Wait, but `field in Heq` might create conditions. Actually with the premises that denominators\
+          \ are nonzero, field should work. But field on an equality produces a new hypothesis about the\
+          \ numerator being zero (after simplification). Let me try.\n\nActually `field` in a hypothesis\
+          \ works: it rewrites Heq. But `field in Heq` requires the denominators to be nonzero - it might\
+          \ generate side conditions. Since we have them, maybe it's fine.\n\nLet me instead try:\n```rocq\n\
+          intros x Hx H29 H45 H69 Heq.\nassert (Hnum : (x^2-10*x-45)*(x^2-10*x-69) + (x^2-10*x-29)*(x^2-10*x-69)\
+          \ - 2*(x^2-10*x-29)*(x^2-10*x-45) = 0).\n```\n\nHmm, this doesn't come directly. Let me use\
+          \ field: multiply Heq by the three denominators.\n\nActually the cleanest: from Heq,\n$\\frac{1}{(x^2-10x-29)}\
+          \ + \\frac{1}{(x^2-10x-45)} - \\frac{2}{(x^2-10x-69)} = 0$.\n\nMultiply everything by $(x^2-10x-29)(x^2-10x-45)(x^2-10x-69)$:\n\
+          $(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69) - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nLet\
+          \ me use `field` with all three nonzero hypotheses. I'll write:\n\n```rocq\nintros x Hx H29\
+          \ H45 H69 Heq.\nfield_simplify_eq in Heq; try contradiction.\n```\n\nNot sure about syntactic\
+          \ details. Let me consult the tactics reference.\n\nActually, let me just try a robust approach:\
+          \ eliminate the equation Heq by using the `field` tactic after introducing all three denominators.\
+          \ Since the denominators are all nonzero, `field in Heq` should convert Heq to a polynomial\
+          \ identity (numerator = 0). Then `nra` (real nonlinear arithmetic) solves.\n\nLet me try:\n\
+          ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield in Heq.\nnra.\n```\n\nBut `field in Heq` - I recall\
+          \ in Coq, `field in H` works for rewriting. Actually the `field` tactic can be applied `field\
+          \ in H.` It should generate the necessary side conditions but since denominators nonzero, they'd\
+          \ be solved by the hypotheses... Actually no, field doesn't automatically discharge conditions\
+          \ from hypotheses; it generates them as subgoals.\n\nHmm, let me read the tactics-reference\
+          \ skill to be sure about `field`.\n\nLet me just search for how field handles it. Actually,\
+          \ let me use `field` with the denominator nonzeroness as arguments. Something like:\n\n```rocq\n\
+          field in Heq.\n```\n\nLet me check facts first. Let me use SearchRocq to see what's available,\
+          \ and ReadSkill.\n\nActually, let me just attempt a proof and see the feedback. A partial proposal\
+          \ will show remaining goals.\n\nLet me first propose:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+          ```\n\nand see the goal state. Actually let me think more concretely.\n\nI'll do this: use `field`\
+          \ to transform Heq into the polynomial equation, keeping nonzero conditions. Let me write the\
+          \ full equation by hand.\n\nLet me multiply out:\n$$(x^2-10x-45)(x^2-10x-69) = (x^2-10x)^2 -\
+          \ 114(x^2-10x) + 3105$$\n$$(x^2-10x-29)(x^2-10x-69) = (x^2-10x)^2 - 98(x^2-10x) + 2001$$\n$$-2(x^2-10x-29)(x^2-10x-45)\
+          \ = -2(x^2-10x)^2 + 148(x^2-10x) - 2610$$\n\nSum: $0\\cdot(x^2-10x)^2 + (-114-98+148)(x^2-10x)\
+          \ + (3105+2001-2610) = -64(x^2-10x) + 2496 = 0$.\n\nSo $-64(x^2-10x) + 2496 = 0$, i.e., $x^2\
+          \ - 10x = 39$, so $x^2-10x-39=0$.\n\nSo I need to get the polynomial equation from Heq via field,\
+          \ then nra to factor/solve, then use x>0.\n\nLet me set: derive $Hpoly : x^2 - 10*x - 39 = 0$.\
+          \ Then `nra` can solve together with Hx? nra on $x^2 - 10x -39=0$ and $0<x$ gives $x=13$? Actually\
+          \ nra doesn't solve nonlinear equations for roots directly; it can prove implications but $x^2-10x-39=0$\
+          \ is a single equation with two roots. We need to show only the positive root: since $(x-13)(x+3)=0$,\
+          \ either $x=13$ or $x=-3$; with $x>0$, $x=13$. nra could handle: from $x^2-10x-39=0$, ring into\
+          \ $(x-13)(x+3)=0$. Hmm.\n\nActually, from $x^2 - 10x - 39 = 0$ and $0<x$, we can find $x$: it's\
+          \ a quadratic, and nra might prove $x=13$ given the equation. Let me think: nra solves real\
+          \ closed fields with rational coefficients. The system $x^2-10x-39=0$, $x>0$. This has a unique\
+          \ solution $x=13$ in reals, but nra works by... Actually `nra` can handle this: it's a single\
+          \ variable. Hmm, nra is based on nonlinear arithmetic over reals, complete for such problems.\
+          \ Actually `nra` may or may not derive $x=13$ from these. \n\nAlternatively, use `nra` differently:\
+          \ nra can factor? No. Use `assert (x^2 - 10*x - 39 = 0)`. Then `nra` — its says complete for\
+          \ polynomial real arithmetic? nra uses the Ferrante-Rackoff decision procedure. For a formula\
+          \ with one variable, it can decide. So `nra` should prove: from $x^2-10x-39=0$ and $0<x$, conclude\
+          \ $x=13$. Let me trust it.\n\nActually, the simpler decomposition: after getting polynomial\
+          \ equation, use `cs` / discrimination. But let me just use `nra`.\n\nLet me first derive the\
+          \ polynomial equation using `field`.\n\nLet me write the proof:\n\n```rocq\nintros x Hx H29\
+          \ H45 H69 Heq.\nfield in Heq.\n```\n\nHmm, `field` in Coq: the tactic `field` proves equalities\
+          \ by normalizing. Applying `field in H` — I believe this works: `field in H` normalizes H using\
+          \ field axioms, generating side conditions for division by zero. The syntax is available. The\
+          \ side conditions become subgoals. With H29, H45, H69, we can discharge them.\n\nActually, an\
+          \ alternative cleaner method: use `field_simplify_eq in Heq.` This simplifies the equation by\
+          \ clearing denominators.\n\nLet me try the full proof script:\n\n```rocq\nintros x Hx H29 H45\
+          \ H69 Heq.\nfield_simplify_eq in Heq.\n```\n\nThis should transform Heq to numerator = 0: \n\
+          $(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69) - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nThen\
+          \ `nra` to simplify? nra operates directly on terms; it would need to handle these polynomial\
+          \ expansions. nra should be able to prove $x^2-10x-39=0$ isn't directly derived...\n\nActually,\
+          \ maybe cleaner: after `field_simplify_eq in Heq`, use `nra` on Heq to produce $x^2 -10x -39\
+          \ = 0$? No, nra transforms the goal not produces intermediate facts.\n\nLet me restructure:\
+          \ I'll get the polynomial equation via field, then to prove x=13, I use `assert` for factorization.\n\
+          \nPlan:\n1. Transform Heq via field to polynomial equation `Hnum`.\n2. From Hnum, derive $x^2-10x-39=0$\
+          \ (ring/nra).\n3. Then from that plus Hx, get x=13 via nra.\n\nLet me write step 2 and 3 using\
+          \ nra.\n\nActually, `field_simplify_eq in Heq` produces the numerator equation which is directly\
+          \ the expanded form. Then I can do `nra` to directly conclude $x=13$? The goal is $x=13$. nra\
+          \ would combine the transformed Heq + Hx to prove $x=13$. nra can do this since it's one variable\
+          \ and complete. Let me try.\n\nFull script:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq\
+          \ in Heq.\nnra.\n```\n\nBut field_simplify_eq might leave side conditions. Let me consider.\
+          \ Actually, I recall `field_simplify_eq` normalizes and may generate trivial conditions like\
+          \ `x^2 - 10*x - 29 <> 0` needing proof. Those are already in context (H29, H45, H69), but the\
+          \ tactic doesn't auto-discharge them. Hmm.\n\nLet me instead invoke `field` with given nonzero\
+          \ conditions. Actually, simplest robust approach: \n\nLet me use the `field` tactic directly\
+          \ proving a rewritten goal. E.g., assert the polynomial equation, then ring.\n\nI think better\
+          \ approach: prove the numerator equation by field using the three nonzero hypotheses.\n\n```rocq\n\
+          intros x Hx H29 H45 H69 Heq.\nassert (Hpoly : x^2 - 10*x - 39 = 0).\n{\n  (* from Heq via field\
+          \ *)\n  field_simplify_eq in Heq.\n  nra.\n}\n```\n\nHmm. Let me just experiment. Let me submit\
+          \ a partial proof to see the behavior of field_simplify_eq.\n\nActually let me first read the\
+          \ tactics reference to confirm `field`/`field_simplify_eq` syntax.\n\nLet me read the skill\
+          \ and search introspectively.\n\nLet me do both searches in parallel.\n\nActually, let me think\
+          \ about whether `nra` can conclude `x=13` from `x^2-10x-39=0` and `0<x`. nra is a decision procedure\
+          \ for nonlinear real arithmetic (Ferrante-Rackoff). For single-variable formulas, this logic\
+          \ quantifier eliminator should prove it. So yes.\n\nThe main challenge is field transformation.\
+          \ Let me check whether nra can directly prove the goal from the original premises (without field).\
+          \ The goal: $x=13$. From the equation with denominators nonzero. nra can't handle division/inverses\
+          \ well... actually Ref (real field) inverses are sums over all branches; nra might choke on\
+          \ divisions.\n\nSo field is needed. Let me use `field` to clear denominators.\n\nLet me read\
+          \ the tactics-reference skill for field.\n\nLet me start by reading skills and doing a search.I'll\
+          \ work through this problem. Let me first check the available tactics for handling rational\
+          \ equations in reals.\n\n"
+        tool_calls:
+          - name: ReadSkill
+            args:
+              skill_name: tactics-reference
+          - name: SearchRocq
+            args:
+              command: About field.
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3977
+        output_tokens: 3882
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 3977
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 3882
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 7859
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x Hx H29 H45 H69 Heq.
+                assert (Hpoly : x^2 - 10*x - 39 = 0).
+                {
+                  (* from Heq via field *)
+                  field_simplify_eq in Heq.
+                  nra.
+                }
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x Hx H29 H45 H69 Heq.
+          - 'assert (Hpoly : x^2 - 10*x - 39 = 0).'
+          - '{ (* from Heq via field *) field_simplify_eq in Heq.'
+          - nra.
+          - '}'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              tactics:
+                - intros x Hx H29 H45 H69 Heq.
+                - 'assert (Hpoly : x^2 - 10*x - 39 = 0).'
+                - '{ (* from Heq via field *) field_simplify_eq in Heq.'
+                - nra.
+                - '}'
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 4
+          failing_tactic: '}'
+          error_message: '(-32003, ''Coq: This proof is focused, but cannot be unfocused this way'')'
+          remaining_goals:
+            - |-
+              x  : R
+              Hx  : 0 < x
+              H29  : x ^ 2 - 10 * x - 29 <> 0
+              H45  : x ^ 2 - 10 * x - 45 <> 0
+              H69  : x ^ 2 - 10 * x - 69 <> 0
+              Heq  : -64 * x ^ 2 + 640 * x + 2496 = 0
+              |-x ^ 2 - 10 * x - 39 = 0
+          proof_so_far:
+            - intros x Hx H29 H45 H69 Heq.
+            - 'assert (Hpoly : x^2 - 10*x - 39 = 0).'
+            - '{ (* from Heq via field *) field_simplify_eq in Heq.'
+            - nra.
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: read_skill
+            args:
+              name: tactics-reference
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |
+            # Rocq Tactics Reference
+
+            Comprehensive tactics reference for Rocq theorem proving.
+
+            ## Decision Tree
+
+            ```
+            Goal is X = X?                    → reflexivity
+            Goal is arithmetic?               → ring / lia / lra / nia / nra
+            Goal is propositional logic?      → tauto / firstorder / intuition
+            Goal has hypothesis to apply?     → exact H / apply H
+            Goal needs case analysis?         → destruct / case_eq
+            Goal needs induction?             → induction n
+            Goal needs contradiction?         → exfalso / absurd
+            Goal needs classical logic?       → classic (Require Import Classical)
+            Don't know?                       → auto / eauto / trivial
+            ```
+
+            ## Quick Reference
+
+            | Want to... | Use |
+            |-----------|-----|
+            | Prove X = X | `reflexivity` |
+            | Prove with exact term | `exact term` |
+            | Apply a lemma | `apply lemma` |
+            | Introduce hypotheses | `intros` / `intros x H` |
+            | Split conjunction | `split` |
+            | Prove disjunction (left) | `left` |
+            | Prove disjunction (right) | `right` |
+            | Provide existential witness | `exists witness` |
+            | Case analysis | `destruct x` |
+            | Induction | `induction n` |
+            | Rewrite | `rewrite H` / `rewrite <- H` |
+            | Simplify | `simpl` / `cbn` / `unfold f` |
+            | Arithmetic (integers) | `lia` / `omega` |
+            | Arithmetic (reals) | `lra` / `nra` |
+            | Ring equations | `ring` |
+            | Field equations | `field` |
+            | Auto-prove | `auto` / `eauto` / `trivial` |
+            | Propositional logic | `tauto` / `intuition` |
+            | First-order logic | `firstorder` |
+            | Decide (finite) | `decide` / `reflexivity` |
+            | Contradiction | `contradiction` / `discriminate` |
+            | Inversion | `inversion H` |
+            | Injection | `injection H as H'` |
+            | Clear hypothesis | `clear H` |
+            | Rename hypothesis | `rename H into H'` |
+            | Assert intermediate | `assert (H : P)` |
+            | Pose proof | `pose proof (lemma args) as H` |
+            | Specialize | `specialize (H arg)` |
+            | Generalize | `generalize dependent x` |
+            | Replace term | `replace t1 with t2` |
+            | Compute | `compute` / `cbv` / `vm_compute` |
+            | Pattern match | `match goal with ... end` |
+
+            ## Essential Tactics
+
+            ### Simplification
+            - `simpl` — weak head normal form reduction
+            - `cbn` — call-by-name reduction (often better than simpl)
+            - `unfold f` — unfold a specific definition
+            - `compute` — full reduction
+            - `cbv` — call-by-value (full reduction)
+            - `vm_compute` — compiled computation (fast but opaque)
+
+            ### Case Analysis
+            - `destruct x` — case split
+            - `destruct x as [H1 H2]` — with naming
+            - `destruct x eqn:E` — remember equation
+            - `case_eq x` — case with equation
+            - `inversion H` — inversion on inductive hypothesis
+
+            ### Rewriting
+            - `rewrite H` — rewrite left-to-right
+            - `rewrite <- H` — rewrite right-to-left
+            - `rewrite H1, H2` — sequential rewrites
+            - `rewrite H in H'` — rewrite in hypothesis
+            - `rewrite H in *` — rewrite everywhere
+            - `simpl_rewrite` / `autorewrite with db` — automated rewriting
+
+            ### Application
+            - `exact term` — provide exact proof term
+            - `apply lemma` — apply a lemma
+            - `eapply lemma` — apply with existential variables
+            - `refine term` — partial proof term with holes
+
+            ### Construction
+            - `split` — prove conjunction
+            - `left` / `right` — prove disjunction
+            - `exists witness` — provide existential witness
+            - `constructor` — apply first matching constructor
+            - `econstructor` — constructor with existential variables
+
+            ### Specialized Automation
+
+            | Tactic | Domain | Import |
+            |--------|--------|--------|
+            | `ring` | Ring equations | `Require Import Ring.` |
+            | `field` | Field equations | `Require Import Field.` |
+            | `lia` | Linear integer arithmetic | `Require Import Lia.` |
+            | `lra` | Linear real arithmetic | `Require Import Lra.` |
+            | `nia` | Nonlinear integer arithmetic | `Require Import Lia.` |
+            | `nra` | Nonlinear real arithmetic | `Require Import Lra.` |
+            | `psatz` | Polynomial arithmetic | `Require Import Psatz.` |
+            | `omega` | Integer arithmetic (deprecated) | `Require Import Omega.` |
+            | `tauto` | Propositional logic | (built-in) |
+            | `firstorder` | First-order logic | (built-in) |
+            | `intuition` | Intuitionistic logic | (built-in) |
+            | `decide` | Decidable goals | (built-in) |
+            | `congruence` | Congruence closure | (built-in) |
+
+            ### Tactic Combinations
+
+            ```coq
+            (* Simplify then auto *)
+            simpl; auto.
+
+            (* Introduce then destruct *)
+            intros H; destruct H as [H1 H2].
+
+            (* Induction with automation *)
+            induction n; simpl; auto.
+
+            (* Cases with lia *)
+            destruct (le_dec n m); lia.
+
+            (* Assert and use *)
+            assert (H : P) by auto.
+            exact (f H).
+            ```
+
+            ## Interactive Exploration
+
+            ```coq
+            Check term.               (* See type *)
+            Print term.               (* See definition *)
+            About term.               (* Full info *)
+            Search pattern.            (* Find lemmas *)
+            SearchPattern pattern.     (* Pattern search *)
+            Locate "notation".         (* Find notation source *)
+            Print Assumptions thm.     (* Check axiom usage *)
+            ```
+
+            ## Advanced Patterns
+
+            ### Calc-style (with `transitivity`)
+            ```coq
+            transitivity middle_term.
+            - (* first part *) ...
+            - (* second part *) ...
+            ```
+
+            ### Conv-style (selective rewriting)
+            ```coq
+            (* Rewrite only the left side of an equation *)
+            pattern (f x).
+            rewrite H.
+            ```
+
+            ### Focused Tactics
+            ```coq
+            (* Apply tactic to specific goal *)
+            1: auto.    (* first goal *)
+            2: lia.     (* second goal *)
+            all: auto.  (* all goals *)
+            ```
+
+            ### Ltac
+            ```coq
+            (* Simple tactic macro *)
+            Ltac my_tactic := intros; simpl; auto.
+
+            (* Pattern matching *)
+            Ltac solve_eq :=
+              match goal with
+              | |- ?x = ?x => reflexivity
+              | |- _ => ring
+              end.
+            ```
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              command: About field.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          field not a defined object.
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1990_p4 :
+              forall x : R,
+              0 < x ->
+              x^2 - 10*x - 29 <> 0 ->
+              x^2 - 10*x - 45 <> 0 ->
+              x^2 - 10*x - 69 <> 0 ->
+              1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69) = 0 ->
+              x = 13.
+            ```
+
+            ## Informal statement
+
+            Find the positive solution to
+               <center>$\frac 1{x^2-10x-29}+\frac1{x^2-10x-45}-\frac 2{x^2-10x-69}=0$</center> Show
+               that it is 013.
+
+            ## Informal proof sketch
+
+            We could clear out the denominators by multiplying, though that would be
+               unnecessarily tedious.
+
+               To simplify the equation, substitute $a = x^2 - 10x - 29$ (the denominator of the
+               first fraction). We can rewrite the equation as $\frac{1}{a} + \frac{1}{a - 16} -
+               \frac{2}{a - 40} = 0$. Multiplying out the denominators now, we get:
+
+               $(a - 16)(a - 40) + a(a - 40) - 2(a)(a - 16) = 0$
+
+               Simplifying, $-64a + 40 \times 16 = 0$, so $a = 10$. Re-substituting, $10 = x^2 - 10x
+               - 29 \Longleftrightarrow 0 = (x - 13)(x + 3)$. The positive [[root]] is $013$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: "Let me work through this. The key idea is to use the substitution $a = x^2-10x-29$.\
+              \ From the equation, multiplying through by the denominators:\n\n$\\frac{1}{a} + \\frac{1}{a-16}\
+              \ - \\frac{2}{a-40} = 0$\n\nMultiplying by $a(a-16)(a-40)$:\n$(a-16)(a-40) + a(a-40) - 2a(a-16)\
+              \ = 0$\n$a^2 - 56a + 640 + a^2 - 40a - 2a^2 + 32a = 0$\n$-64a + 640 = 0$\nSo $a = 10$.\n\
+              \nWait, let me recompute: $(a-16)(a-40) = a^2 - 56a + 640$. $a(a-40) = a^2-40a$. $-2a(a-16)\
+              \ = -2a^2+32a$. Sum: $a^2 + a^2 - 2a^2 = 0$, $-56a-40a+32a = -64a$, $+640$. So $640 - 64a\
+              \ = 0$, $a = 10$.\n\nThen $x^2 - 10x - 29 = 10$, so $x^2 - 10x - 39 = 0$. Hmm, that gives\
+              \ $x = \\frac{10 \\pm \\sqrt{100+156}}{2} = \\frac{10\\pm\\sqrt{256}}{2} = \\frac{10\\pm\
+              \ 16}{2}$, so $x = 13$ or $x = -3$.\n\nLet me set up the proof in Rocq using `field` and\
+              \ `nra`.\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThe equation relates the three\
+              \ denominators. Let me introduce $a = x^2-10x-29$ and prove $a = 10$ using `field`. Actually,\
+              \ let me approach by clearing denominators directly.\n\nLet me think about the approach.\
+              \ I'll prove it via `field` with the premises.\n\nLet me first check: the equation is\n\
+              $\\frac{1}{a} + \\frac{1}{a-16} - \\frac{2}{a-40} = 0$ where $a = x^2-10x-29$.\n\nDenominators:\
+              \ $a$, $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\nI can `field` the equation as long as\
+              \ all denominators are nonzero, which is given.\n\nLet me try:\n\n```rocq\nintros x Hx H29\
+              \ H45 H69 Heq.\n```\n\nThen I want to derive something. Let me use the facts that $a = x^2-10x-29$,\
+              \ $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\nActually, simpler: field the equation itself,\
+              \ with the denominators as given.\n\nLet me use `field_simplify` or `field` with the hypothesis.\
+              \ Actually, a cleaner path:\n\nThe equation is in the goal... no, it's a hypothesis `Heq`.\
+              \ I want to use it to derive facts about $x$.\n\nLet me write:\n```rocq\nintros x Hx H29\
+              \ H45 H69 Heq.\n```\n\nNow, the denominators. Let me denote them. From the equation Heq,\
+              \ using field, multiply by the product of denominators:\n\n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$\n\nLet me have Rocq do this manipulation. `field` should\
+              \ handle it since denominators are nonzero.\n\nActually, let me think about what to prove.\
+              \ We want $x = 13$. \n\nFrom the cleared equation, simplify:\n$(x^2-10x-45)(x^2-10x-69)\
+              \ = u^2 - 114u + 3105$ where $u = x^2-10x$... this gets messy, better let `nra` or `ring`\
+              \ handle it after field.\n\nAlternative: Since we have $Hx : 0 < x$, and we want $x = 13$.\
+              \ Perhaps derive $x^2-10x-39=0$ and then use $x>0$ to pick $x=13$.\n\nWait from $a=10$:\
+              \ $x^2-10x-29=10$, so $x^2-10x-39 = 0$. Then $(x-13)(x+3) = 0$, so $x=13$ or $x=-3$. With\
+              \ $x>0$, $x=13$.\n\nLet me use `field` to get the polynomial equation. Let me try the field\
+              \ tactic on Heq directly.\n\nLet me propose a proof attempt using `field` to transform Heq\
+              \ into the polynomial form, then `nra`.\n\nActually let me just clear denominators manually\
+              \ with `field`.\n\nLet me structure:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThen\
+              \ rewrite the equation via field. Since denominator products nonzero, field can deduce the\
+              \ numerator zero. Let me use:\n\n```rocq\nfield_simplify_eq in Heq.\n```\n\nHmm, `field_simplify_eq`\
+              \ might produce subgoals. Let me try `field in Heq`.\n\nLet me try the script:\n```rocq\n\
+              intros x Hx H29 H45 H69 Heq.\nfield in Heq.\nnra.\n```\n\nWait, but `field in Heq` might\
+              \ create conditions. Actually with the premises that denominators are nonzero, field should\
+              \ work. But field on an equality produces a new hypothesis about the numerator being zero\
+              \ (after simplification). Let me try.\n\nActually `field` in a hypothesis works: it rewrites\
+              \ Heq. But `field in Heq` requires the denominators to be nonzero - it might generate side\
+              \ conditions. Since we have them, maybe it's fine.\n\nLet me instead try:\n```rocq\nintros\
+              \ x Hx H29 H45 H69 Heq.\nassert (Hnum : (x^2-10*x-45)*(x^2-10*x-69) + (x^2-10*x-29)*(x^2-10*x-69)\
+              \ - 2*(x^2-10*x-29)*(x^2-10*x-45) = 0).\n```\n\nHmm, this doesn't come directly. Let me\
+              \ use field: multiply Heq by the three denominators.\n\nActually the cleanest: from Heq,\n\
+              $\\frac{1}{(x^2-10x-29)} + \\frac{1}{(x^2-10x-45)} - \\frac{2}{(x^2-10x-69)} = 0$.\n\nMultiply\
+              \ everything by $(x^2-10x-29)(x^2-10x-45)(x^2-10x-69)$:\n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nLet me use `field` with all three nonzero hypotheses.\
+              \ I'll write:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq; try contradiction.\n\
+              ```\n\nNot sure about syntactic details. Let me consult the tactics reference.\n\nActually,\
+              \ let me just try a robust approach: eliminate the equation Heq by using the `field` tactic\
+              \ after introducing all three denominators. Since the denominators are all nonzero, `field\
+              \ in Heq` should convert Heq to a polynomial identity (numerator = 0). Then `nra` (real\
+              \ nonlinear arithmetic) solves.\n\nLet me try:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field in Heq.\nnra.\n```\n\nBut `field in Heq` - I recall in Coq, `field in H` works for\
+              \ rewriting. Actually the `field` tactic can be applied `field in H.` It should generate\
+              \ the necessary side conditions but since denominators nonzero, they'd be solved by the\
+              \ hypotheses... Actually no, field doesn't automatically discharge conditions from hypotheses;\
+              \ it generates them as subgoals.\n\nHmm, let me read the tactics-reference skill to be sure\
+              \ about `field`.\n\nLet me just search for how field handles it. Actually, let me use `field`\
+              \ with the denominator nonzeroness as arguments. Something like:\n\n```rocq\nfield in Heq.\n\
+              ```\n\nLet me check facts first. Let me use SearchRocq to see what's available, and ReadSkill.\n\
+              \nActually, let me just attempt a proof and see the feedback. A partial proposal will show\
+              \ remaining goals.\n\nLet me first propose:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\
+              \nand see the goal state. Actually let me think more concretely.\n\nI'll do this: use `field`\
+              \ to transform Heq into the polynomial equation, keeping nonzero conditions. Let me write\
+              \ the full equation by hand.\n\nLet me multiply out:\n$$(x^2-10x-45)(x^2-10x-69) = (x^2-10x)^2\
+              \ - 114(x^2-10x) + 3105$$\n$$(x^2-10x-29)(x^2-10x-69) = (x^2-10x)^2 - 98(x^2-10x) + 2001$$\n\
+              $$-2(x^2-10x-29)(x^2-10x-45) = -2(x^2-10x)^2 + 148(x^2-10x) - 2610$$\n\nSum: $0\\cdot(x^2-10x)^2\
+              \ + (-114-98+148)(x^2-10x) + (3105+2001-2610) = -64(x^2-10x) + 2496 = 0$.\n\nSo $-64(x^2-10x)\
+              \ + 2496 = 0$, i.e., $x^2 - 10x = 39$, so $x^2-10x-39=0$.\n\nSo I need to get the polynomial\
+              \ equation from Heq via field, then nra to factor/solve, then use x>0.\n\nLet me set: derive\
+              \ $Hpoly : x^2 - 10*x - 39 = 0$. Then `nra` can solve together with Hx? nra on $x^2 - 10x\
+              \ -39=0$ and $0<x$ gives $x=13$? Actually nra doesn't solve nonlinear equations for roots\
+              \ directly; it can prove implications but $x^2-10x-39=0$ is a single equation with two roots.\
+              \ We need to show only the positive root: since $(x-13)(x+3)=0$, either $x=13$ or $x=-3$;\
+              \ with $x>0$, $x=13$. nra could handle: from $x^2-10x-39=0$, ring into $(x-13)(x+3)=0$.\
+              \ Hmm.\n\nActually, from $x^2 - 10x - 39 = 0$ and $0<x$, we can find $x$: it's a quadratic,\
+              \ and nra might prove $x=13$ given the equation. Let me think: nra solves real closed fields\
+              \ with rational coefficients. The system $x^2-10x-39=0$, $x>0$. This has a unique solution\
+              \ $x=13$ in reals, but nra works by... Actually `nra` can handle this: it's a single variable.\
+              \ Hmm, nra is based on nonlinear arithmetic over reals, complete for such problems. Actually\
+              \ `nra` may or may not derive $x=13$ from these. \n\nAlternatively, use `nra` differently:\
+              \ nra can factor? No. Use `assert (x^2 - 10*x - 39 = 0)`. Then `nra` — its says complete\
+              \ for polynomial real arithmetic? nra uses the Ferrante-Rackoff decision procedure. For\
+              \ a formula with one variable, it can decide. So `nra` should prove: from $x^2-10x-39=0$\
+              \ and $0<x$, conclude $x=13$. Let me trust it.\n\nActually, the simpler decomposition: after\
+              \ getting polynomial equation, use `cs` / discrimination. But let me just use `nra`.\n\n\
+              Let me first derive the polynomial equation using `field`.\n\nLet me write the proof:\n\n\
+              ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield in Heq.\n```\n\nHmm, `field` in Coq: the tactic\
+              \ `field` proves equalities by normalizing. Applying `field in H` — I believe this works:\
+              \ `field in H` normalizes H using field axioms, generating side conditions for division\
+              \ by zero. The syntax is available. The side conditions become subgoals. With H29, H45,\
+              \ H69, we can discharge them.\n\nActually, an alternative cleaner method: use `field_simplify_eq\
+              \ in Heq.` This simplifies the equation by clearing denominators.\n\nLet me try the full\
+              \ proof script:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n```\n\
+              \nThis should transform Heq to numerator = 0: \n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nThen `nra` to simplify? nra operates directly on\
+              \ terms; it would need to handle these polynomial expansions. nra should be able to prove\
+              \ $x^2-10x-39=0$ isn't directly derived...\n\nActually, maybe cleaner: after `field_simplify_eq\
+              \ in Heq`, use `nra` on Heq to produce $x^2 -10x -39 = 0$? No, nra transforms the goal not\
+              \ produces intermediate facts.\n\nLet me restructure: I'll get the polynomial equation via\
+              \ field, then to prove x=13, I use `assert` for factorization.\n\nPlan:\n1. Transform Heq\
+              \ via field to polynomial equation `Hnum`.\n2. From Hnum, derive $x^2-10x-39=0$ (ring/nra).\n\
+              3. Then from that plus Hx, get x=13 via nra.\n\nLet me write step 2 and 3 using nra.\n\n\
+              Actually, `field_simplify_eq in Heq` produces the numerator equation which is directly the\
+              \ expanded form. Then I can do `nra` to directly conclude $x=13$? The goal is $x=13$. nra\
+              \ would combine the transformed Heq + Hx to prove $x=13$. nra can do this since it's one\
+              \ variable and complete. Let me try.\n\nFull script:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field_simplify_eq in Heq.\nnra.\n```\n\nBut field_simplify_eq might leave side conditions.\
+              \ Let me consider. Actually, I recall `field_simplify_eq` normalizes and may generate trivial\
+              \ conditions like `x^2 - 10*x - 29 <> 0` needing proof. Those are already in context (H29,\
+              \ H45, H69), but the tactic doesn't auto-discharge them. Hmm.\n\nLet me instead invoke `field`\
+              \ with given nonzero conditions. Actually, simplest robust approach: \n\nLet me use the\
+              \ `field` tactic directly proving a rewritten goal. E.g., assert the polynomial equation,\
+              \ then ring.\n\nI think better approach: prove the numerator equation by field using the\
+              \ three nonzero hypotheses.\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nassert (Hpoly : x^2\
+              \ - 10*x - 39 = 0).\n{\n  (* from Heq via field *)\n  field_simplify_eq in Heq.\n  nra.\n\
+              }\n```\n\nHmm. Let me just experiment. Let me submit a partial proof to see the behavior\
+              \ of field_simplify_eq.\n\nActually let me first read the tactics reference to confirm `field`/`field_simplify_eq`\
+              \ syntax.\n\nLet me read the skill and search introspectively.\n\nLet me do both searches\
+              \ in parallel.\n\nActually, let me think about whether `nra` can conclude `x=13` from `x^2-10x-39=0`\
+              \ and `0<x`. nra is a decision procedure for nonlinear real arithmetic (Ferrante-Rackoff).\
+              \ For single-variable formulas, this logic quantifier eliminator should prove it. So yes.\n\
+              \nThe main challenge is field transformation. Let me check whether nra can directly prove\
+              \ the goal from the original premises (without field). The goal: $x=13$. From the equation\
+              \ with denominators nonzero. nra can't handle division/inverses well... actually Ref (real\
+              \ field) inverses are sums over all branches; nra might choke on divisions.\n\nSo field\
+              \ is needed. Let me use `field` to clear denominators.\n\nLet me read the tactics-reference\
+              \ skill for field.\n\nLet me start by reading skills and doing a search.I'll work through\
+              \ this problem. Let me first check the available tactics for handling rational equations\
+              \ in reals.\n\n"
+            tool_calls:
+              - name: ReadSkill
+                args:
+                  skill_name: tactics-reference
+              - name: SearchRocq
+                args:
+                  command: About field.
+        - role: tool
+          call:
+            name: ReadSkill
+            args:
+              skill_name: tactics-reference
+          result: |
+            # Rocq Tactics Reference
+
+            Comprehensive tactics reference for Rocq theorem proving.
+
+            ## Decision Tree
+
+            ```
+            Goal is X = X?                    → reflexivity
+            Goal is arithmetic?               → ring / lia / lra / nia / nra
+            Goal is propositional logic?      → tauto / firstorder / intuition
+            Goal has hypothesis to apply?     → exact H / apply H
+            Goal needs case analysis?         → destruct / case_eq
+            Goal needs induction?             → induction n
+            Goal needs contradiction?         → exfalso / absurd
+            Goal needs classical logic?       → classic (Require Import Classical)
+            Don't know?                       → auto / eauto / trivial
+            ```
+
+            ## Quick Reference
+
+            | Want to... | Use |
+            |-----------|-----|
+            | Prove X = X | `reflexivity` |
+            | Prove with exact term | `exact term` |
+            | Apply a lemma | `apply lemma` |
+            | Introduce hypotheses | `intros` / `intros x H` |
+            | Split conjunction | `split` |
+            | Prove disjunction (left) | `left` |
+            | Prove disjunction (right) | `right` |
+            | Provide existential witness | `exists witness` |
+            | Case analysis | `destruct x` |
+            | Induction | `induction n` |
+            | Rewrite | `rewrite H` / `rewrite <- H` |
+            | Simplify | `simpl` / `cbn` / `unfold f` |
+            | Arithmetic (integers) | `lia` / `omega` |
+            | Arithmetic (reals) | `lra` / `nra` |
+            | Ring equations | `ring` |
+            | Field equations | `field` |
+            | Auto-prove | `auto` / `eauto` / `trivial` |
+            | Propositional logic | `tauto` / `intuition` |
+            | First-order logic | `firstorder` |
+            | Decide (finite) | `decide` / `reflexivity` |
+            | Contradiction | `contradiction` / `discriminate` |
+            | Inversion | `inversion H` |
+            | Injection | `injection H as H'` |
+            | Clear hypothesis | `clear H` |
+            | Rename hypothesis | `rename H into H'` |
+            | Assert intermediate | `assert (H : P)` |
+            | Pose proof | `pose proof (lemma args) as H` |
+            | Specialize | `specialize (H arg)` |
+            | Generalize | `generalize dependent x` |
+            | Replace term | `replace t1 with t2` |
+            | Compute | `compute` / `cbv` / `vm_compute` |
+            | Pattern match | `match goal with ... end` |
+
+            ## Essential Tactics
+
+            ### Simplification
+            - `simpl` — weak head normal form reduction
+            - `cbn` — call-by-name reduction (often better than simpl)
+            - `unfold f` — unfold a specific definition
+            - `compute` — full reduction
+            - `cbv` — call-by-value (full reduction)
+            - `vm_compute` — compiled computation (fast but opaque)
+
+            ### Case Analysis
+            - `destruct x` — case split
+            - `destruct x as [H1 H2]` — with naming
+            - `destruct x eqn:E` — remember equation
+            - `case_eq x` — case with equation
+            - `inversion H` — inversion on inductive hypothesis
+
+            ### Rewriting
+            - `rewrite H` — rewrite left-to-right
+            - `rewrite <- H` — rewrite right-to-left
+            - `rewrite H1, H2` — sequential rewrites
+            - `rewrite H in H'` — rewrite in hypothesis
+            - `rewrite H in *` — rewrite everywhere
+            - `simpl_rewrite` / `autorewrite with db` — automated rewriting
+
+            ### Application
+            - `exact term` — provide exact proof term
+            - `apply lemma` — apply a lemma
+            - `eapply lemma` — apply with existential variables
+            - `refine term` — partial proof term with holes
+
+            ### Construction
+            - `split` — prove conjunction
+            - `left` / `right` — prove disjunction
+            - `exists witness` — provide existential witness
+            - `constructor` — apply first matching constructor
+            - `econstructor` — constructor with existential variables
+
+            ### Specialized Automation
+
+            | Tactic | Domain | Import |
+            |--------|--------|--------|
+            | `ring` | Ring equations | `Require Import Ring.` |
+            | `field` | Field equations | `Require Import Field.` |
+            | `lia` | Linear integer arithmetic | `Require Import Lia.` |
+            | `lra` | Linear real arithmetic | `Require Import Lra.` |
+            | `nia` | Nonlinear integer arithmetic | `Require Import Lia.` |
+            | `nra` | Nonlinear real arithmetic | `Require Import Lra.` |
+            | `psatz` | Polynomial arithmetic | `Require Import Psatz.` |
+            | `omega` | Integer arithmetic (deprecated) | `Require Import Omega.` |
+            | `tauto` | Propositional logic | (built-in) |
+            | `firstorder` | First-order logic | (built-in) |
+            | `intuition` | Intuitionistic logic | (built-in) |
+            | `decide` | Decidable goals | (built-in) |
+            | `congruence` | Congruence closure | (built-in) |
+
+            ### Tactic Combinations
+
+            ```coq
+            (* Simplify then auto *)
+            simpl; auto.
+
+            (* Introduce then destruct *)
+            intros H; destruct H as [H1 H2].
+
+            (* Induction with automation *)
+            induction n; simpl; auto.
+
+            (* Cases with lia *)
+            destruct (le_dec n m); lia.
+
+            (* Assert and use *)
+            assert (H : P) by auto.
+            exact (f H).
+            ```
+
+            ## Interactive Exploration
+
+            ```coq
+            Check term.               (* See type *)
+            Print term.               (* See definition *)
+            About term.               (* Full info *)
+            Search pattern.            (* Find lemmas *)
+            SearchPattern pattern.     (* Pattern search *)
+            Locate "notation".         (* Find notation source *)
+            Print Assumptions thm.     (* Check axiom usage *)
+            ```
+
+            ## Advanced Patterns
+
+            ### Calc-style (with `transitivity`)
+            ```coq
+            transitivity middle_term.
+            - (* first part *) ...
+            - (* second part *) ...
+            ```
+
+            ### Conv-style (selective rewriting)
+            ```coq
+            (* Rewrite only the left side of an equation *)
+            pattern (f x).
+            rewrite H.
+            ```
+
+            ### Focused Tactics
+            ```coq
+            (* Apply tactic to specific goal *)
+            1: auto.    (* first goal *)
+            2: lia.     (* second goal *)
+            all: auto.  (* all goals *)
+            ```
+
+            ### Ltac
+            ```coq
+            (* Simple tactic macro *)
+            Ltac my_tactic := intros; simpl; auto.
+
+            (* Pattern matching *)
+            Ltac solve_eq :=
+              match goal with
+              | |- ?x = ?x => reflexivity
+              | |- _ => ring
+              end.
+            ```
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About field.
+          result: |-
+            field not a defined object.
+
+            ---
+
+            Your message also contained a proof. It was checked, and rejected:
+
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 4 in your script): `}`
+            - **Rocq error**:
+
+              """
+              (-32003, 'Coq: This proof is focused, but cannot be unfocused this way')
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros x Hx H29 H45 H69 Heq.`  2. `assert (Hpoly : x^2 - 10*x - 39 = 0).`  3. `{ (* from Heq via field *) field_simplify_eq in Heq.`  4. `nra.`
+            - **Goals remaining at the point of failure**:
+              ```
+              x  : R
+            Hx  : 0 < x
+            H29  : x ^ 2 - 10 * x - 29 <> 0
+            H45  : x ^ 2 - 10 * x - 45 <> 0
+            H69  : x ^ 2 - 10 * x - 69 <> 0
+            Heq  : -64 * x ^ 2 + 640 * x + 2496 = 0
+            |-x ^ 2 - 10 * x - 39 = 0
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "The `field_simplify_eq in Heq` worked and transformed `Heq` to `-64*x^2 + 640*x + 2496\
+          \ = 0`. Wait, that's odd — it says `-64 * x^2 + 640 * x + 2496 = 0`. Let me check: $-64(x^2-10x)\
+          \ + 2496 = 0$ means $-64x^2 + 640x + 2496 = 0$. So the field cleared denominators correctly.\n\
+          \nThen the remaining goal was `x^2 - 10*x - 39 = 0`, but my `nra` didn't close it (since the\
+          \ failure message indicates the assert inner proof wasn't finished — actually the failure was\
+          \ on `}`, meaning `nra` failed to prove Hpoly from the transformed Heq).\n\nWait, so `nra` failed\
+          \ to convert `-64*x^2 + 640*x + 2496 = 0` into `x^2-10*x-39=0`. Hmm. Let me divide by -64: the\
+          \ equation is $-64x^2+640x+2496 = 0$, divide by $-64$: $x^2 - 10x - 39 = 0$. Indeed $640/64\
+          \ = 10$ and $2496/64 = 39$, and with the minus sign: $-64(x^2 -10x -39) = 0$. So $x^2-10x-39=0$.\n\
+          \n`nra` should be able to prove this since it's just algebraic manipulation... but maybe nra\
+          \ didn't. Let me use `ring` instead: after `field_simplify_eq in Heq`, I can `ring_simplify`\
+          \ then... Actually let me use `nra` differently or split.\n\nActually the issue: the goal after\
+          \ field is `Heq : -64*x^2+640*x+2496=0` and goal `x^2-10*x-39=0`. I can `nra` this since it's\
+          \ all polynomial. Why did it fail? Hmm. Maybe because my script was missing something. Actually\
+          \ the failure was at index 4 `}` — meaning `nra` (index 3, it's listed as succeeding) — wait,\
+          \ the list says tactics that succeeded: 1-4 include `nra.` at index 4? No, it says failing at\
+          \ index 4 is `}`. Succeeded: 1,2,3,4 where 4 = `nra.`. So `nra` succeeded in... wait, how could\
+          \ nra succeed but then `}` fail?\n\nActually nra \"succeeded\" meaning it didn't error, but\
+          \ maybe it left the goal? No — the remaining goals show Hpoly goal still open. Hmm, but nra\
+          \ is listed as succeeding. But then the assert's `}` fails because... maybe nra finished but\
+          \ didn't close? No.\n\nWait, re-reading: the feedback shows \"Tactics that succeeded before\
+          \ failure: 1 intros, 2 assert, 3 field_simplify, 4 nra\". And the goals remaining show `|- x^2\
+          \ - 10*x - 39 = 0`. So nra either failed silently (left goal unchanged) or nra proved something\
+          \ but there are subgoals from `field_simplify_eq`. \n\nActually most likely: `field_simplify_eq\
+          \ in Heq` generated additional side-condition subgoals (denominators nonzero) beyond Heq's transformation.\
+          \ But the goal shown is `x^2 - 10*x - 39 = 0` (the Hpoly assert). Hmm.\n\nAlternatively `nra`\
+          \ failed to prove Hpoly. Let me just use `ring` instead. From Heq: `-64*x^2+640*x+2496=0`. I\
+          \ want `x^2-10*x-39=0`. Divide by -64. I can do:\n`nra` on this specific conversion... Let me\
+          \ check why nra failed. Actually maybe nra succeeded at index 4 but there were TWO goals — the\
+          \ side conditions from field_simplify_eq might have been discharged automatically, and the only\
+          \ remaining goal is Hpoly, which nra was applied to but didn't fully solve.\n\nHmm, but if nra\
+          \ succeeded it would close Hpoly. Unless field_simplify_eq created multiple goals and nra (with\
+          \ period) only applies to the focused goal, then `}` fails because other goals still open. Wait\
+          \ the goals remaining show only one goal: `|- x^2-10x-39=0`. That's Hpoly's goal. So nra was\
+          \ applied to it and failed to close it.\n\nWhy would nra fail to prove `x^2-10*x-39 = 0` from\
+          \ `-64*x^2+640*x+2496=0`? Possibly nra's validity checking is fine here... Actually nra should\
+          \ handle it. But maybe the issue is it can't divide by -64 without producing branches. Hmm,\
+          \ in nra, to get from $a = 0$ to $b = 0$ where $a = -64b$, it needs to know $-64 \\neq 0$. nra\
+          \ can handle that.\n\nLet me just try a different tactic. Maybe use `ring` on Heq after moving\
+          \ constants, or use `nra` combined with the field step in one line differently.\n\nActually\
+          \ let me restructure the whole approach: skip the assert, and apply field_simplify_eq then nra\
+          \ directly on the main goal (x=13).\n\nNew plan:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq\
+          \ in Heq.\nnra.\n```\nIf `field_simplify_eq in Heq` yields `Heq : -64*x^2+640*x+2496=0` and\
+          \ main goal `x=13`, with also `Hx : 0<x`, nra must decide the system: $-64x^2+640x+2496=0$,\
+          \ $0<x$ ⊢ $x=13$. That's the complete decision, feasible for nra.\n\nBut wait — do I still have\
+          \ the intermediate issue that nra failed on the assert? The assert conversion nra might have\
+          \ failed due to nra requiring... hmm. Let me just try directly on the main goal.\n\nLet me attempt:\n\
+          ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nnra.\n```\n\nIf field_simplify_eq\
+          \ leaves side goal conditions, I'd need to handle. Let me try and see feedback.\n\nActually,\
+          \ I realize `field_simplify_eq` may generate additional subgoals for denominator non-zeroness.\
+          \ Let me handle that. But in the previous run, no such condition appeared among remaining goals\
+          \ — only Hpoly. So it seems field_simplify_eq discharged the density assumption without extra\
+          \ goals here (denominators nonzero were not required as separate goals because they were treated...\
+          \ hmm, actually the three denominators are `x^2-10x-29` etc., which are exactly the nonzero\
+          \ hypotheses; field_simplify_eq might have generated goals asking to prove them). But they didn't\
+          \ appear. Interesting — maybe it did generate and auto-discharge since they matched hypotheses?\
+          \ Unlikely.\n\nActually maybe `field_simplify_eq` in this Rocq version treats nonzero conditions\
+          \ via generating goals, but the verifier's remaining-goal printout only shows the first unfocused\
+          \ goal (Hpoly). The `}` failure indicates more goals existed (side conditions), which we couldn't\
+          \ focus through.\n\nSo I need to handle potential side goals. Let me instead not create the\
+          \ assert, and just do everything and use `; nra.` or handle side goals.\n\nLet me try:\n```rocq\n\
+          intros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nall: try nra.\n```\n\nHmm but side\
+          \ conditions from field_simplify_eq are like `x^2-10*x-29 <> 0` which are already in context.\
+          \ Let me use `auto`.\n\nLet me think about what goals field_simplify_eq produces. In modern\
+          \ Coq, `field_simplify_eq in H` produces the simplified equation and requires proving the denominator\
+          \ formulas are nonzero. These can be solved by `assumption` (they're H29, H45, H69). So:\n\n\
+          ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n```\nthen goals: main `x=13`\
+          \ and the denominator-nonzero conditions. Use:\n```rocq\nall: nra; auto.\n```\nHmm, ordering.\
+          \ Let me use `try`. Actually let me be careful.\n\nAbsent guess-work, let me submit the direct\
+          \ attempt:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nnra.\n```\nand\
+          \ inspect what goals remain.\n\nActually since the previous rejected script's error only complained\
+          \ about the `}` (focused but cannot unfocus), the goals at that point were the Hpoly goal plus\
+          \ possibly others. Let me just try the simpler direct version and see the feedback.\n\nLet me\
+          \ submit the direct version. But note: since `field_simplify_eq in Heq` may create extra subgoal(s)\
+          \ for nonzero denominators, and applying `nra` (when multiple goals exist) acts on the first\
+          \ goal only... Actually in Rocq, `nra.` applies to the focused goal; if multiple goals exist,\
+          \ `nra.` applies to the first goal. If it closes it, then `nra.` terminates and we still have\
+          \ the remaining goal(s). So I need to handle all.\n\nLet me structure with semicolons/all:\n\
+          ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq;\n  [ nra\n  | auto | auto |\
+          \ auto ].\n```\nBut I don't know exactly how many subgoals. Let me instead use `try`:\n```rocq\n\
+          intros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nall: try nra; try assumption.\n```\n\
+          \nHmm risky. Let me just examine: I'll submit a partial to see the goals after field_simplify_eq.\n\
+          \nLet me submit:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n```\nas\
+          \ partial to observe remaining goals.The `field_simplify_eq` worked, transforming `Heq` to the\
+          \ polynomial equation. The `nra` on the intermediate assert failed though. Let me observe the\
+          \ exact goal structure after `field_simplify_eq`.\n\n"
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: intros x Hx H29 H45 H69 Heq. field_simplify_eq in Heq.
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 9691
+        output_tokens: 2364
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 9691
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 2364
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 12055
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x Hx H29 H45 H69 Heq.
+                field_simplify_eq in Heq.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x Hx H29 H45 H69 Heq.
+          - field_simplify_eq in Heq.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              tactics:
+                - intros x Hx H29 H45 H69 Heq.
+                - field_simplify_eq in Heq.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 2
+          failing_tactic: Qed.
+          error_message: '(-32003, ''Coq:  (in proof aime_1990_p4): Attempt to save an incomplete proof\n(there
+            are remaining open goals).'')'
+          remaining_goals:
+            - |-
+              x  : R
+              Hx  : 0 < x
+              H29  : x ^ 2 - 10 * x - 29 <> 0
+              H45  : x ^ 2 - 10 * x - 45 <> 0
+              H69  : x ^ 2 - 10 * x - 69 <> 0
+              Heq  : 1 / (x ^ 2 - 10 * x - 29) + 1 / (x ^ 2 - 10 * x - 45) -
+              2 / (x ^ 2 - 10 * x - 69) = 0
+              |-x ^ 2 - 10 * x - 69 <> 0 /\
+              x ^ 2 - 10 * x - 45 <> 0 /\ x ^ 2 - 10 * x - 29 <> 0
+            - |-
+              x  : R
+              Hx  : 0 < x
+              H29  : x ^ 2 - 10 * x - 29 <> 0
+              H45  : x ^ 2 - 10 * x - 45 <> 0
+              H69  : x ^ 2 - 10 * x - 69 <> 0
+              Heq  : -64 * x ^ 2 + 640 * x + 2496 = 0
+              |-x = 13
+          proof_so_far:
+            - intros x Hx H29 H45 H69 Heq.
+            - field_simplify_eq in Heq.
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              command: intros x Hx H29 H45 H69 Heq. field_simplify_eq in Heq.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1990_p4 :
+              forall x : R,
+              0 < x ->
+              x^2 - 10*x - 29 <> 0 ->
+              x^2 - 10*x - 45 <> 0 ->
+              x^2 - 10*x - 69 <> 0 ->
+              1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69) = 0 ->
+              x = 13.
+            ```
+
+            ## Informal statement
+
+            Find the positive solution to
+               <center>$\frac 1{x^2-10x-29}+\frac1{x^2-10x-45}-\frac 2{x^2-10x-69}=0$</center> Show
+               that it is 013.
+
+            ## Informal proof sketch
+
+            We could clear out the denominators by multiplying, though that would be
+               unnecessarily tedious.
+
+               To simplify the equation, substitute $a = x^2 - 10x - 29$ (the denominator of the
+               first fraction). We can rewrite the equation as $\frac{1}{a} + \frac{1}{a - 16} -
+               \frac{2}{a - 40} = 0$. Multiplying out the denominators now, we get:
+
+               $(a - 16)(a - 40) + a(a - 40) - 2(a)(a - 16) = 0$
+
+               Simplifying, $-64a + 40 \times 16 = 0$, so $a = 10$. Re-substituting, $10 = x^2 - 10x
+               - 29 \Longleftrightarrow 0 = (x - 13)(x + 3)$. The positive [[root]] is $013$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: "Let me work through this. The key idea is to use the substitution $a = x^2-10x-29$.\
+              \ From the equation, multiplying through by the denominators:\n\n$\\frac{1}{a} + \\frac{1}{a-16}\
+              \ - \\frac{2}{a-40} = 0$\n\nMultiplying by $a(a-16)(a-40)$:\n$(a-16)(a-40) + a(a-40) - 2a(a-16)\
+              \ = 0$\n$a^2 - 56a + 640 + a^2 - 40a - 2a^2 + 32a = 0$\n$-64a + 640 = 0$\nSo $a = 10$.\n\
+              \nWait, let me recompute: $(a-16)(a-40) = a^2 - 56a + 640$. $a(a-40) = a^2-40a$. $-2a(a-16)\
+              \ = -2a^2+32a$. Sum: $a^2 + a^2 - 2a^2 = 0$, $-56a-40a+32a = -64a$, $+640$. So $640 - 64a\
+              \ = 0$, $a = 10$.\n\nThen $x^2 - 10x - 29 = 10$, so $x^2 - 10x - 39 = 0$. Hmm, that gives\
+              \ $x = \\frac{10 \\pm \\sqrt{100+156}}{2} = \\frac{10\\pm\\sqrt{256}}{2} = \\frac{10\\pm\
+              \ 16}{2}$, so $x = 13$ or $x = -3$.\n\nLet me set up the proof in Rocq using `field` and\
+              \ `nra`.\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThe equation relates the three\
+              \ denominators. Let me introduce $a = x^2-10x-29$ and prove $a = 10$ using `field`. Actually,\
+              \ let me approach by clearing denominators directly.\n\nLet me think about the approach.\
+              \ I'll prove it via `field` with the premises.\n\nLet me first check: the equation is\n\
+              $\\frac{1}{a} + \\frac{1}{a-16} - \\frac{2}{a-40} = 0$ where $a = x^2-10x-29$.\n\nDenominators:\
+              \ $a$, $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\nI can `field` the equation as long as\
+              \ all denominators are nonzero, which is given.\n\nLet me try:\n\n```rocq\nintros x Hx H29\
+              \ H45 H69 Heq.\n```\n\nThen I want to derive something. Let me use the facts that $a = x^2-10x-29$,\
+              \ $a-16 = x^2-10x-45$, $a-40 = x^2-10x-69$.\n\nActually, simpler: field the equation itself,\
+              \ with the denominators as given.\n\nLet me use `field_simplify` or `field` with the hypothesis.\
+              \ Actually, a cleaner path:\n\nThe equation is in the goal... no, it's a hypothesis `Heq`.\
+              \ I want to use it to derive facts about $x$.\n\nLet me write:\n```rocq\nintros x Hx H29\
+              \ H45 H69 Heq.\n```\n\nNow, the denominators. Let me denote them. From the equation Heq,\
+              \ using field, multiply by the product of denominators:\n\n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$\n\nLet me have Rocq do this manipulation. `field` should\
+              \ handle it since denominators are nonzero.\n\nActually, let me think about what to prove.\
+              \ We want $x = 13$. \n\nFrom the cleared equation, simplify:\n$(x^2-10x-45)(x^2-10x-69)\
+              \ = u^2 - 114u + 3105$ where $u = x^2-10x$... this gets messy, better let `nra` or `ring`\
+              \ handle it after field.\n\nAlternative: Since we have $Hx : 0 < x$, and we want $x = 13$.\
+              \ Perhaps derive $x^2-10x-39=0$ and then use $x>0$ to pick $x=13$.\n\nWait from $a=10$:\
+              \ $x^2-10x-29=10$, so $x^2-10x-39 = 0$. Then $(x-13)(x+3) = 0$, so $x=13$ or $x=-3$. With\
+              \ $x>0$, $x=13$.\n\nLet me use `field` to get the polynomial equation. Let me try the field\
+              \ tactic on Heq directly.\n\nLet me propose a proof attempt using `field` to transform Heq\
+              \ into the polynomial form, then `nra`.\n\nActually let me just clear denominators manually\
+              \ with `field`.\n\nLet me structure:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\nThen\
+              \ rewrite the equation via field. Since denominator products nonzero, field can deduce the\
+              \ numerator zero. Let me use:\n\n```rocq\nfield_simplify_eq in Heq.\n```\n\nHmm, `field_simplify_eq`\
+              \ might produce subgoals. Let me try `field in Heq`.\n\nLet me try the script:\n```rocq\n\
+              intros x Hx H29 H45 H69 Heq.\nfield in Heq.\nnra.\n```\n\nWait, but `field in Heq` might\
+              \ create conditions. Actually with the premises that denominators are nonzero, field should\
+              \ work. But field on an equality produces a new hypothesis about the numerator being zero\
+              \ (after simplification). Let me try.\n\nActually `field` in a hypothesis works: it rewrites\
+              \ Heq. But `field in Heq` requires the denominators to be nonzero - it might generate side\
+              \ conditions. Since we have them, maybe it's fine.\n\nLet me instead try:\n```rocq\nintros\
+              \ x Hx H29 H45 H69 Heq.\nassert (Hnum : (x^2-10*x-45)*(x^2-10*x-69) + (x^2-10*x-29)*(x^2-10*x-69)\
+              \ - 2*(x^2-10*x-29)*(x^2-10*x-45) = 0).\n```\n\nHmm, this doesn't come directly. Let me\
+              \ use field: multiply Heq by the three denominators.\n\nActually the cleanest: from Heq,\n\
+              $\\frac{1}{(x^2-10x-29)} + \\frac{1}{(x^2-10x-45)} - \\frac{2}{(x^2-10x-69)} = 0$.\n\nMultiply\
+              \ everything by $(x^2-10x-29)(x^2-10x-45)(x^2-10x-69)$:\n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nLet me use `field` with all three nonzero hypotheses.\
+              \ I'll write:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq; try contradiction.\n\
+              ```\n\nNot sure about syntactic details. Let me consult the tactics reference.\n\nActually,\
+              \ let me just try a robust approach: eliminate the equation Heq by using the `field` tactic\
+              \ after introducing all three denominators. Since the denominators are all nonzero, `field\
+              \ in Heq` should convert Heq to a polynomial identity (numerator = 0). Then `nra` (real\
+              \ nonlinear arithmetic) solves.\n\nLet me try:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field in Heq.\nnra.\n```\n\nBut `field in Heq` - I recall in Coq, `field in H` works for\
+              \ rewriting. Actually the `field` tactic can be applied `field in H.` It should generate\
+              \ the necessary side conditions but since denominators nonzero, they'd be solved by the\
+              \ hypotheses... Actually no, field doesn't automatically discharge conditions from hypotheses;\
+              \ it generates them as subgoals.\n\nHmm, let me read the tactics-reference skill to be sure\
+              \ about `field`.\n\nLet me just search for how field handles it. Actually, let me use `field`\
+              \ with the denominator nonzeroness as arguments. Something like:\n\n```rocq\nfield in Heq.\n\
+              ```\n\nLet me check facts first. Let me use SearchRocq to see what's available, and ReadSkill.\n\
+              \nActually, let me just attempt a proof and see the feedback. A partial proposal will show\
+              \ remaining goals.\n\nLet me first propose:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n```\n\
+              \nand see the goal state. Actually let me think more concretely.\n\nI'll do this: use `field`\
+              \ to transform Heq into the polynomial equation, keeping nonzero conditions. Let me write\
+              \ the full equation by hand.\n\nLet me multiply out:\n$$(x^2-10x-45)(x^2-10x-69) = (x^2-10x)^2\
+              \ - 114(x^2-10x) + 3105$$\n$$(x^2-10x-29)(x^2-10x-69) = (x^2-10x)^2 - 98(x^2-10x) + 2001$$\n\
+              $$-2(x^2-10x-29)(x^2-10x-45) = -2(x^2-10x)^2 + 148(x^2-10x) - 2610$$\n\nSum: $0\\cdot(x^2-10x)^2\
+              \ + (-114-98+148)(x^2-10x) + (3105+2001-2610) = -64(x^2-10x) + 2496 = 0$.\n\nSo $-64(x^2-10x)\
+              \ + 2496 = 0$, i.e., $x^2 - 10x = 39$, so $x^2-10x-39=0$.\n\nSo I need to get the polynomial\
+              \ equation from Heq via field, then nra to factor/solve, then use x>0.\n\nLet me set: derive\
+              \ $Hpoly : x^2 - 10*x - 39 = 0$. Then `nra` can solve together with Hx? nra on $x^2 - 10x\
+              \ -39=0$ and $0<x$ gives $x=13$? Actually nra doesn't solve nonlinear equations for roots\
+              \ directly; it can prove implications but $x^2-10x-39=0$ is a single equation with two roots.\
+              \ We need to show only the positive root: since $(x-13)(x+3)=0$, either $x=13$ or $x=-3$;\
+              \ with $x>0$, $x=13$. nra could handle: from $x^2-10x-39=0$, ring into $(x-13)(x+3)=0$.\
+              \ Hmm.\n\nActually, from $x^2 - 10x - 39 = 0$ and $0<x$, we can find $x$: it's a quadratic,\
+              \ and nra might prove $x=13$ given the equation. Let me think: nra solves real closed fields\
+              \ with rational coefficients. The system $x^2-10x-39=0$, $x>0$. This has a unique solution\
+              \ $x=13$ in reals, but nra works by... Actually `nra` can handle this: it's a single variable.\
+              \ Hmm, nra is based on nonlinear arithmetic over reals, complete for such problems. Actually\
+              \ `nra` may or may not derive $x=13$ from these. \n\nAlternatively, use `nra` differently:\
+              \ nra can factor? No. Use `assert (x^2 - 10*x - 39 = 0)`. Then `nra` — its says complete\
+              \ for polynomial real arithmetic? nra uses the Ferrante-Rackoff decision procedure. For\
+              \ a formula with one variable, it can decide. So `nra` should prove: from $x^2-10x-39=0$\
+              \ and $0<x$, conclude $x=13$. Let me trust it.\n\nActually, the simpler decomposition: after\
+              \ getting polynomial equation, use `cs` / discrimination. But let me just use `nra`.\n\n\
+              Let me first derive the polynomial equation using `field`.\n\nLet me write the proof:\n\n\
+              ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield in Heq.\n```\n\nHmm, `field` in Coq: the tactic\
+              \ `field` proves equalities by normalizing. Applying `field in H` — I believe this works:\
+              \ `field in H` normalizes H using field axioms, generating side conditions for division\
+              \ by zero. The syntax is available. The side conditions become subgoals. With H29, H45,\
+              \ H69, we can discharge them.\n\nActually, an alternative cleaner method: use `field_simplify_eq\
+              \ in Heq.` This simplifies the equation by clearing denominators.\n\nLet me try the full\
+              \ proof script:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n```\n\
+              \nThis should transform Heq to numerator = 0: \n$(x^2-10x-45)(x^2-10x-69) + (x^2-10x-29)(x^2-10x-69)\
+              \ - 2(x^2-10x-29)(x^2-10x-45) = 0$.\n\nThen `nra` to simplify? nra operates directly on\
+              \ terms; it would need to handle these polynomial expansions. nra should be able to prove\
+              \ $x^2-10x-39=0$ isn't directly derived...\n\nActually, maybe cleaner: after `field_simplify_eq\
+              \ in Heq`, use `nra` on Heq to produce $x^2 -10x -39 = 0$? No, nra transforms the goal not\
+              \ produces intermediate facts.\n\nLet me restructure: I'll get the polynomial equation via\
+              \ field, then to prove x=13, I use `assert` for factorization.\n\nPlan:\n1. Transform Heq\
+              \ via field to polynomial equation `Hnum`.\n2. From Hnum, derive $x^2-10x-39=0$ (ring/nra).\n\
+              3. Then from that plus Hx, get x=13 via nra.\n\nLet me write step 2 and 3 using nra.\n\n\
+              Actually, `field_simplify_eq in Heq` produces the numerator equation which is directly the\
+              \ expanded form. Then I can do `nra` to directly conclude $x=13$? The goal is $x=13$. nra\
+              \ would combine the transformed Heq + Hx to prove $x=13$. nra can do this since it's one\
+              \ variable and complete. Let me try.\n\nFull script:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field_simplify_eq in Heq.\nnra.\n```\n\nBut field_simplify_eq might leave side conditions.\
+              \ Let me consider. Actually, I recall `field_simplify_eq` normalizes and may generate trivial\
+              \ conditions like `x^2 - 10*x - 29 <> 0` needing proof. Those are already in context (H29,\
+              \ H45, H69), but the tactic doesn't auto-discharge them. Hmm.\n\nLet me instead invoke `field`\
+              \ with given nonzero conditions. Actually, simplest robust approach: \n\nLet me use the\
+              \ `field` tactic directly proving a rewritten goal. E.g., assert the polynomial equation,\
+              \ then ring.\n\nI think better approach: prove the numerator equation by field using the\
+              \ three nonzero hypotheses.\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\nassert (Hpoly : x^2\
+              \ - 10*x - 39 = 0).\n{\n  (* from Heq via field *)\n  field_simplify_eq in Heq.\n  nra.\n\
+              }\n```\n\nHmm. Let me just experiment. Let me submit a partial proof to see the behavior\
+              \ of field_simplify_eq.\n\nActually let me first read the tactics reference to confirm `field`/`field_simplify_eq`\
+              \ syntax.\n\nLet me read the skill and search introspectively.\n\nLet me do both searches\
+              \ in parallel.\n\nActually, let me think about whether `nra` can conclude `x=13` from `x^2-10x-39=0`\
+              \ and `0<x`. nra is a decision procedure for nonlinear real arithmetic (Ferrante-Rackoff).\
+              \ For single-variable formulas, this logic quantifier eliminator should prove it. So yes.\n\
+              \nThe main challenge is field transformation. Let me check whether nra can directly prove\
+              \ the goal from the original premises (without field). The goal: $x=13$. From the equation\
+              \ with denominators nonzero. nra can't handle division/inverses well... actually Ref (real\
+              \ field) inverses are sums over all branches; nra might choke on divisions.\n\nSo field\
+              \ is needed. Let me use `field` to clear denominators.\n\nLet me read the tactics-reference\
+              \ skill for field.\n\nLet me start by reading skills and doing a search.I'll work through\
+              \ this problem. Let me first check the available tactics for handling rational equations\
+              \ in reals.\n\n"
+            tool_calls:
+              - name: ReadSkill
+                args:
+                  skill_name: tactics-reference
+              - name: SearchRocq
+                args:
+                  command: About field.
+        - role: tool
+          call:
+            name: ReadSkill
+            args:
+              skill_name: tactics-reference
+          result: |
+            # Rocq Tactics Reference
+
+            Comprehensive tactics reference for Rocq theorem proving.
+
+            ## Decision Tree
+
+            ```
+            Goal is X = X?                    → reflexivity
+            Goal is arithmetic?               → ring / lia / lra / nia / nra
+            Goal is propositional logic?      → tauto / firstorder / intuition
+            Goal has hypothesis to apply?     → exact H / apply H
+            Goal needs case analysis?         → destruct / case_eq
+            Goal needs induction?             → induction n
+            Goal needs contradiction?         → exfalso / absurd
+            Goal needs classical logic?       → classic (Require Import Classical)
+            Don't know?                       → auto / eauto / trivial
+            ```
+
+            ## Quick Reference
+
+            | Want to... | Use |
+            |-----------|-----|
+            | Prove X = X | `reflexivity` |
+            | Prove with exact term | `exact term` |
+            | Apply a lemma | `apply lemma` |
+            | Introduce hypotheses | `intros` / `intros x H` |
+            | Split conjunction | `split` |
+            | Prove disjunction (left) | `left` |
+            | Prove disjunction (right) | `right` |
+            | Provide existential witness | `exists witness` |
+            | Case analysis | `destruct x` |
+            | Induction | `induction n` |
+            | Rewrite | `rewrite H` / `rewrite <- H` |
+            | Simplify | `simpl` / `cbn` / `unfold f` |
+            | Arithmetic (integers) | `lia` / `omega` |
+            | Arithmetic (reals) | `lra` / `nra` |
+            | Ring equations | `ring` |
+            | Field equations | `field` |
+            | Auto-prove | `auto` / `eauto` / `trivial` |
+            | Propositional logic | `tauto` / `intuition` |
+            | First-order logic | `firstorder` |
+            | Decide (finite) | `decide` / `reflexivity` |
+            | Contradiction | `contradiction` / `discriminate` |
+            | Inversion | `inversion H` |
+            | Injection | `injection H as H'` |
+            | Clear hypothesis | `clear H` |
+            | Rename hypothesis | `rename H into H'` |
+            | Assert intermediate | `assert (H : P)` |
+            | Pose proof | `pose proof (lemma args) as H` |
+            | Specialize | `specialize (H arg)` |
+            | Generalize | `generalize dependent x` |
+            | Replace term | `replace t1 with t2` |
+            | Compute | `compute` / `cbv` / `vm_compute` |
+            | Pattern match | `match goal with ... end` |
+
+            ## Essential Tactics
+
+            ### Simplification
+            - `simpl` — weak head normal form reduction
+            - `cbn` — call-by-name reduction (often better than simpl)
+            - `unfold f` — unfold a specific definition
+            - `compute` — full reduction
+            - `cbv` — call-by-value (full reduction)
+            - `vm_compute` — compiled computation (fast but opaque)
+
+            ### Case Analysis
+            - `destruct x` — case split
+            - `destruct x as [H1 H2]` — with naming
+            - `destruct x eqn:E` — remember equation
+            - `case_eq x` — case with equation
+            - `inversion H` — inversion on inductive hypothesis
+
+            ### Rewriting
+            - `rewrite H` — rewrite left-to-right
+            - `rewrite <- H` — rewrite right-to-left
+            - `rewrite H1, H2` — sequential rewrites
+            - `rewrite H in H'` — rewrite in hypothesis
+            - `rewrite H in *` — rewrite everywhere
+            - `simpl_rewrite` / `autorewrite with db` — automated rewriting
+
+            ### Application
+            - `exact term` — provide exact proof term
+            - `apply lemma` — apply a lemma
+            - `eapply lemma` — apply with existential variables
+            - `refine term` — partial proof term with holes
+
+            ### Construction
+            - `split` — prove conjunction
+            - `left` / `right` — prove disjunction
+            - `exists witness` — provide existential witness
+            - `constructor` — apply first matching constructor
+            - `econstructor` — constructor with existential variables
+
+            ### Specialized Automation
+
+            | Tactic | Domain | Import |
+            |--------|--------|--------|
+            | `ring` | Ring equations | `Require Import Ring.` |
+            | `field` | Field equations | `Require Import Field.` |
+            | `lia` | Linear integer arithmetic | `Require Import Lia.` |
+            | `lra` | Linear real arithmetic | `Require Import Lra.` |
+            | `nia` | Nonlinear integer arithmetic | `Require Import Lia.` |
+            | `nra` | Nonlinear real arithmetic | `Require Import Lra.` |
+            | `psatz` | Polynomial arithmetic | `Require Import Psatz.` |
+            | `omega` | Integer arithmetic (deprecated) | `Require Import Omega.` |
+            | `tauto` | Propositional logic | (built-in) |
+            | `firstorder` | First-order logic | (built-in) |
+            | `intuition` | Intuitionistic logic | (built-in) |
+            | `decide` | Decidable goals | (built-in) |
+            | `congruence` | Congruence closure | (built-in) |
+
+            ### Tactic Combinations
+
+            ```coq
+            (* Simplify then auto *)
+            simpl; auto.
+
+            (* Introduce then destruct *)
+            intros H; destruct H as [H1 H2].
+
+            (* Induction with automation *)
+            induction n; simpl; auto.
+
+            (* Cases with lia *)
+            destruct (le_dec n m); lia.
+
+            (* Assert and use *)
+            assert (H : P) by auto.
+            exact (f H).
+            ```
+
+            ## Interactive Exploration
+
+            ```coq
+            Check term.               (* See type *)
+            Print term.               (* See definition *)
+            About term.               (* Full info *)
+            Search pattern.            (* Find lemmas *)
+            SearchPattern pattern.     (* Pattern search *)
+            Locate "notation".         (* Find notation source *)
+            Print Assumptions thm.     (* Check axiom usage *)
+            ```
+
+            ## Advanced Patterns
+
+            ### Calc-style (with `transitivity`)
+            ```coq
+            transitivity middle_term.
+            - (* first part *) ...
+            - (* second part *) ...
+            ```
+
+            ### Conv-style (selective rewriting)
+            ```coq
+            (* Rewrite only the left side of an equation *)
+            pattern (f x).
+            rewrite H.
+            ```
+
+            ### Focused Tactics
+            ```coq
+            (* Apply tactic to specific goal *)
+            1: auto.    (* first goal *)
+            2: lia.     (* second goal *)
+            all: auto.  (* all goals *)
+            ```
+
+            ### Ltac
+            ```coq
+            (* Simple tactic macro *)
+            Ltac my_tactic := intros; simpl; auto.
+
+            (* Pattern matching *)
+            Ltac solve_eq :=
+              match goal with
+              | |- ?x = ?x => reflexivity
+              | |- _ => ring
+              end.
+            ```
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: About field.
+          result: |-
+            field not a defined object.
+
+            ---
+
+            Your message also contained a proof. It was checked, and rejected:
+
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 4 in your script): `}`
+            - **Rocq error**:
+
+              """
+              (-32003, 'Coq: This proof is focused, but cannot be unfocused this way')
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros x Hx H29 H45 H69 Heq.`  2. `assert (Hpoly : x^2 - 10*x - 39 = 0).`  3. `{ (* from Heq via field *) field_simplify_eq in Heq.`  4. `nra.`
+            - **Goals remaining at the point of failure**:
+              ```
+              x  : R
+            Hx  : 0 < x
+            H29  : x ^ 2 - 10 * x - 29 <> 0
+            H45  : x ^ 2 - 10 * x - 45 <> 0
+            H69  : x ^ 2 - 10 * x - 69 <> 0
+            Heq  : -64 * x ^ 2 + 640 * x + 2496 = 0
+            |-x ^ 2 - 10 * x - 39 = 0
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+        - role: assistant
+          answer:
+            mode: null
+            content: "The `field_simplify_eq in Heq` worked and transformed `Heq` to `-64*x^2 + 640*x\
+              \ + 2496 = 0`. Wait, that's odd — it says `-64 * x^2 + 640 * x + 2496 = 0`. Let me check:\
+              \ $-64(x^2-10x) + 2496 = 0$ means $-64x^2 + 640x + 2496 = 0$. So the field cleared denominators\
+              \ correctly.\n\nThen the remaining goal was `x^2 - 10*x - 39 = 0`, but my `nra` didn't close\
+              \ it (since the failure message indicates the assert inner proof wasn't finished — actually\
+              \ the failure was on `}`, meaning `nra` failed to prove Hpoly from the transformed Heq).\n\
+              \nWait, so `nra` failed to convert `-64*x^2 + 640*x + 2496 = 0` into `x^2-10*x-39=0`. Hmm.\
+              \ Let me divide by -64: the equation is $-64x^2+640x+2496 = 0$, divide by $-64$: $x^2 -\
+              \ 10x - 39 = 0$. Indeed $640/64 = 10$ and $2496/64 = 39$, and with the minus sign: $-64(x^2\
+              \ -10x -39) = 0$. So $x^2-10x-39=0$.\n\n`nra` should be able to prove this since it's just\
+              \ algebraic manipulation... but maybe nra didn't. Let me use `ring` instead: after `field_simplify_eq\
+              \ in Heq`, I can `ring_simplify` then... Actually let me use `nra` differently or split.\n\
+              \nActually the issue: the goal after field is `Heq : -64*x^2+640*x+2496=0` and goal `x^2-10*x-39=0`.\
+              \ I can `nra` this since it's all polynomial. Why did it fail? Hmm. Maybe because my script\
+              \ was missing something. Actually the failure was at index 4 `}` — meaning `nra` (index\
+              \ 3, it's listed as succeeding) — wait, the list says tactics that succeeded: 1-4 include\
+              \ `nra.` at index 4? No, it says failing at index 4 is `}`. Succeeded: 1,2,3,4 where 4 =\
+              \ `nra.`. So `nra` succeeded in... wait, how could nra succeed but then `}` fail?\n\nActually\
+              \ nra \"succeeded\" meaning it didn't error, but maybe it left the goal? No — the remaining\
+              \ goals show Hpoly goal still open. Hmm, but nra is listed as succeeding. But then the assert's\
+              \ `}` fails because... maybe nra finished but didn't close? No.\n\nWait, re-reading: the\
+              \ feedback shows \"Tactics that succeeded before failure: 1 intros, 2 assert, 3 field_simplify,\
+              \ 4 nra\". And the goals remaining show `|- x^2 - 10*x - 39 = 0`. So nra either failed silently\
+              \ (left goal unchanged) or nra proved something but there are subgoals from `field_simplify_eq`.\
+              \ \n\nActually most likely: `field_simplify_eq in Heq` generated additional side-condition\
+              \ subgoals (denominators nonzero) beyond Heq's transformation. But the goal shown is `x^2\
+              \ - 10*x - 39 = 0` (the Hpoly assert). Hmm.\n\nAlternatively `nra` failed to prove Hpoly.\
+              \ Let me just use `ring` instead. From Heq: `-64*x^2+640*x+2496=0`. I want `x^2-10*x-39=0`.\
+              \ Divide by -64. I can do:\n`nra` on this specific conversion... Let me check why nra failed.\
+              \ Actually maybe nra succeeded at index 4 but there were TWO goals — the side conditions\
+              \ from field_simplify_eq might have been discharged automatically, and the only remaining\
+              \ goal is Hpoly, which nra was applied to but didn't fully solve.\n\nHmm, but if nra succeeded\
+              \ it would close Hpoly. Unless field_simplify_eq created multiple goals and nra (with period)\
+              \ only applies to the focused goal, then `}` fails because other goals still open. Wait\
+              \ the goals remaining show only one goal: `|- x^2-10x-39=0`. That's Hpoly's goal. So nra\
+              \ was applied to it and failed to close it.\n\nWhy would nra fail to prove `x^2-10*x-39\
+              \ = 0` from `-64*x^2+640*x+2496=0`? Possibly nra's validity checking is fine here... Actually\
+              \ nra should handle it. But maybe the issue is it can't divide by -64 without producing\
+              \ branches. Hmm, in nra, to get from $a = 0$ to $b = 0$ where $a = -64b$, it needs to know\
+              \ $-64 \\neq 0$. nra can handle that.\n\nLet me just try a different tactic. Maybe use `ring`\
+              \ on Heq after moving constants, or use `nra` combined with the field step in one line differently.\n\
+              \nActually let me restructure the whole approach: skip the assert, and apply field_simplify_eq\
+              \ then nra directly on the main goal (x=13).\n\nNew plan:\n```rocq\nintros x Hx H29 H45\
+              \ H69 Heq.\nfield_simplify_eq in Heq.\nnra.\n```\nIf `field_simplify_eq in Heq` yields `Heq\
+              \ : -64*x^2+640*x+2496=0` and main goal `x=13`, with also `Hx : 0<x`, nra must decide the\
+              \ system: $-64x^2+640x+2496=0$, $0<x$ ⊢ $x=13$. That's the complete decision, feasible for\
+              \ nra.\n\nBut wait — do I still have the intermediate issue that nra failed on the assert?\
+              \ The assert conversion nra might have failed due to nra requiring... hmm. Let me just try\
+              \ directly on the main goal.\n\nLet me attempt:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field_simplify_eq in Heq.\nnra.\n```\n\nIf field_simplify_eq leaves side goal conditions,\
+              \ I'd need to handle. Let me try and see feedback.\n\nActually, I realize `field_simplify_eq`\
+              \ may generate additional subgoals for denominator non-zeroness. Let me handle that. But\
+              \ in the previous run, no such condition appeared among remaining goals — only Hpoly. So\
+              \ it seems field_simplify_eq discharged the density assumption without extra goals here\
+              \ (denominators nonzero were not required as separate goals because they were treated...\
+              \ hmm, actually the three denominators are `x^2-10x-29` etc., which are exactly the nonzero\
+              \ hypotheses; field_simplify_eq might have generated goals asking to prove them). But they\
+              \ didn't appear. Interesting — maybe it did generate and auto-discharge since they matched\
+              \ hypotheses? Unlikely.\n\nActually maybe `field_simplify_eq` in this Rocq version treats\
+              \ nonzero conditions via generating goals, but the verifier's remaining-goal printout only\
+              \ shows the first unfocused goal (Hpoly). The `}` failure indicates more goals existed (side\
+              \ conditions), which we couldn't focus through.\n\nSo I need to handle potential side goals.\
+              \ Let me instead not create the assert, and just do everything and use `; nra.` or handle\
+              \ side goals.\n\nLet me try:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in\
+              \ Heq.\nall: try nra.\n```\n\nHmm but side conditions from field_simplify_eq are like `x^2-10*x-29\
+              \ <> 0` which are already in context. Let me use `auto`.\n\nLet me think about what goals\
+              \ field_simplify_eq produces. In modern Coq, `field_simplify_eq in H` produces the simplified\
+              \ equation and requires proving the denominator formulas are nonzero. These can be solved\
+              \ by `assumption` (they're H29, H45, H69). So:\n\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+              field_simplify_eq in Heq.\n```\nthen goals: main `x=13` and the denominator-nonzero conditions.\
+              \ Use:\n```rocq\nall: nra; auto.\n```\nHmm, ordering. Let me use `try`. Actually let me\
+              \ be careful.\n\nAbsent guess-work, let me submit the direct attempt:\n```rocq\nintros x\
+              \ Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nnra.\n```\nand inspect what goals remain.\n\
+              \nActually since the previous rejected script's error only complained about the `}` (focused\
+              \ but cannot unfocus), the goals at that point were the Hpoly goal plus possibly others.\
+              \ Let me just try the simpler direct version and see the feedback.\n\nLet me submit the\
+              \ direct version. But note: since `field_simplify_eq in Heq` may create extra subgoal(s)\
+              \ for nonzero denominators, and applying `nra` (when multiple goals exist) acts on the first\
+              \ goal only... Actually in Rocq, `nra.` applies to the focused goal; if multiple goals exist,\
+              \ `nra.` applies to the first goal. If it closes it, then `nra.` terminates and we still\
+              \ have the remaining goal(s). So I need to handle all.\n\nLet me structure with semicolons/all:\n\
+              ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq;\n  [ nra\n  | auto | auto\
+              \ | auto ].\n```\nBut I don't know exactly how many subgoals. Let me instead use `try`:\n\
+              ```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\nall: try nra; try assumption.\n\
+              ```\n\nHmm risky. Let me just examine: I'll submit a partial to see the goals after field_simplify_eq.\n\
+              \nLet me submit:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n```\n\
+              as partial to observe remaining goals.The `field_simplify_eq` worked, transforming `Heq`\
+              \ to the polynomial equation. The `nra` on the intermediate assert failed though. Let me\
+              \ observe the exact goal structure after `field_simplify_eq`.\n\n"
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: intros x Hx H29 H45 H69 Heq. field_simplify_eq in Heq.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: intros x Hx H29 H45 H69 Heq. field_simplify_eq in Heq.
+          result: |-
+            (Rocq returned no output for this command.)
+
+            ---
+
+            Your message also contained a proof. It was checked, and rejected:
+
+            Your script is on track: **every tactic applied cleanly**, but the
+            proof is not finished yet.
+
+            - **Verified prefix** (these tactics ran without error — keep them):
+              1. `intros x Hx H29 H45 H69 Heq.`  2. `field_simplify_eq in Heq.`
+            - **Remaining goals**:
+              ```
+              x  : R
+            Hx  : 0 < x
+            H29  : x ^ 2 - 10 * x - 29 <> 0
+            H45  : x ^ 2 - 10 * x - 45 <> 0
+            H69  : x ^ 2 - 10 * x - 69 <> 0
+            Heq  : 1 / (x ^ 2 - 10 * x - 29) + 1 / (x ^ 2 - 10 * x - 45) -
+            2 / (x ^ 2 - 10 * x - 69) = 0
+            |-x ^ 2 - 10 * x - 69 <> 0 /\
+            x ^ 2 - 10 * x - 45 <> 0 /\ x ^ 2 - 10 * x - 29 <> 0
+              ```
+              ```
+              x  : R
+            Hx  : 0 < x
+            H29  : x ^ 2 - 10 * x - 29 <> 0
+            H45  : x ^ 2 - 10 * x - 45 <> 0
+            H69  : x ^ 2 - 10 * x - 69 <> 0
+            Heq  : -64 * x ^ 2 + 640 * x + 2496 = 0
+            |-x = 13
+              ```
+
+            Reply with the complete proof body — your verified prefix plus tactics
+            that close the remaining goals — in one fenced code block.
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "Now I see the structure. `field_simplify_eq in Heq` produces two goals:\n1. Goal 1:\
+          \ prove $x^2-10x-69 \\neq 0 \\land x^2-10x-45\\neq 0 \\land x^2-10x-29\\neq 0$ — all in context\
+          \ as H69, H45, H29.\n2. Goal 2: with transformed Heq ($-64x^2+640x+2496=0$), prove $x=13$.\n\
+          \nThe order of the conjunction is reversed from the hypotheses. I'll use `split` three times\
+          \ and `exact`. Or `tauto`/`auto` which uses assumption. Actually the conjunction `x^2-10x-69<>0\
+          \ /\\ x^2-10x-45<>0 /\\ x^2-10x-29<>0` matches H69, H45, H29 in that reversed order, so `tauto`\
+          \ or `auto` should close it.\n\nFor goal 2: from `Heq : -64*x^2+640*x+2496=0` and `Hx : 0<x`,\
+          \ prove `x=13`. nra should handle: the equation $-64x^2+640x+2496=0$ means $-64(x^2-10x-39)=0$.\
+          \ With $0<x$, nra should decide $x=13$ uniquely... but wait, earlier nra failed on the assert\
+          \ `x^2-10x-39=0` from this same equation. Let me reconsider.\n\nEarlier, `nra` failed to derive\
+          \ `x^2 - 10*x - 39 = 0` from `-64*x^2+640*x+2496=0`. That's odd since it's just scaling by $-64$\
+          \ which is nonzero. Why would nra fail? Maybe nra isn't reasoning that $\\frac{2496}{-64} =\
+          \ -39$? It should. \n\nHmm, maybe the issue was that in the previous attempt, `nra` succeeded,\
+          \ but there were other remaining goals (side conditions), and the `}` failed. Looking at prior\
+          \ feedback again: \"Tactics that succeeded before the failure: 1 intros, 2 assert, 3 field,\
+          \ 4 nra.\" and goals remaining showed only Hpoly. So maybe nra *did* prove Hpoly but there were\
+          \ additional goals (the denominator conditions and the main goal), so after nra closed the first\
+          \ (Hpoly) goal, `}` couldn't unfocus because other goals remained. The remaining-goals printout\
+          \ just showed the last goal (Hpoly context). \n\nYes! That's consistent. nra closed Hpoly, but\
+          \ the denominator-nonzero subgoals and main goal remained. So nra CAN close Hpoly.\n\nNow for\
+          \ the main goal: nra from `-64x^2+640x+2496=0` and `0<x` must prove `x=13`. This is the complete\
+          \ decision — nra should handle it. Let me verify by reasoning: the system has unique solution\
+          \ x=13 (other root -3 excluded by x>0). nra's Ferrante-Rackoff decision should prove it.\n\n\
+          So the full script:\n```rocq\nintros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n- auto.\n\
+          - nra.\n```\n\nWait, but do I need `try`? The two goals come in order: first the conjunction\
+          \ goal, then the main goal. `-` applies to first. Let me use goal selectors since goals have\
+          \ known order. Actually with two goals, `- auto. - nra.` works (each `-` focuses on current\
+          \ first goal). Or `1: auto. 2: nra.`\n\nLet me use:\n```rocq\nintros x Hx H29 H45 H69 Heq.\n\
+          field_simplify_eq in Heq.\n- auto.\n- nra.\n```\n\nFor goal 1, `auto` should use H69, H45, H29\
+          \ in context to prove the conjunction. auto can construct conjunctions via `split` automatically.\
+          \ Yes.\n\nFor goal 2, nra. Let me submit this.\n\nWait — but there's a subtlety: after `field_simplify_eq\
+          \ in Heq`, there are TWO goals. When I write `-`, it focuses the first goal. `- auto.` closes\
+          \ it. Then `- nra.` focuses the second. Good.\n\nLet me submit.The two goals from `field_simplify_eq`\
+          \ are now clear: the denominator-nonzero conjunction (provable by `auto` from H69/H45/H29) and\
+          \ the main goal `x = 13` from the polynomial equation, which `nra` can decide.\n\n```rocq\n\
+          intros x Hx H29 H45 H69 Heq.\nfield_simplify_eq in Heq.\n- auto.\n- nra.\n```"
+        tool_calls: []
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 12490
+        output_tokens: 1057
+        cached_input_tokens: 9472
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 9
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 12490
+      input_tokens_details:
+        cached_tokens: 9472
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 1057
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 13547
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x Hx H29 H45 H69 Heq.
+                field_simplify_eq in Heq.
+                - auto.
+                - nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x Hx H29 H45 H69 Heq.
+          - field_simplify_eq in Heq.
+          - '- auto.'
+          - '- nra.'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              tactics:
+                - intros x Hx H29 H45 H69 Heq.
+                - field_simplify_eq in Heq.
+                - '- auto.'
+                - '- nra.'
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - intros x Hx H29 H45 H69 Heq.
+            - field_simplify_eq in Heq.
+            - '- auto.'
+            - '- nra.'
+          finished: true
+          probe: null
+          auto_finished: false

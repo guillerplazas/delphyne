@@ -1,0 +1,2503 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_nfactltnexpnm1ngt3 :
+              forall (n : nat),
+                3 <= n ->
+                fact n < n^(n - 1).
+            ```
+
+            ## Informal statement
+
+            Show that for any integer $n \geq 3$, we have $n! < n^{n-1}$.
+
+            ## Informal proof sketch
+
+            The term $n (n-1) \dots (n-(n-3))$ is composed of $n-2$ terms smaller or equal to
+               $n$, so $n (n-1) \dots (n-(n-3)) \leq n^{n-2}$. Since $n \geq 3 > 2 \times 1$, we
+               have:
+               $$n! = \left( n (n-1) \dots (n-(n-3)) \right) \times (2 \cdot 1) > n^{n-2} \times n =
+               n^{n-1}$$
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: I'll verify the exact names and signatures of the arithmetic lemmas I plan to use before
+          writing the proof.
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: Check Nat.pow_le_mono_l.
+          - name: SearchRocq
+            args:
+              command: Check Nat.mul_lt_mono_pos_l.
+          - name: SearchRocq
+            args:
+              command: Check Nat.mul_le_mono_l.
+          - name: SearchRocq
+            args:
+              command: Check Nat.pow_succ_r'.
+        finish_reason: tool_calls
+        reasoning_content: "The sketch: n! = n·(n-1)···3·2·1. For n≥3, n! = n^{n-2} · (something)? Actually\
+          \ the proof: n!/2 = n(n-1)...3 ≤ n^{n-2}? Then n! ≤ 2·n^{n-2}, and 2 < n, so n! < n·n^{n-2}\
+          \ = n^{n-1}.\n\nWait sketch says n(n-1)...(n-(n-3)) = n(n-1)...3 has n-2 terms each ≤ n, so\
+          \ ≤ n^{n-2}. Then n! = that × 2 ≤ 2 n^{n-2} < n^{n-2} · n = n^{n-1} (since 2 < n).\n\nInduction\
+          \ approach: fact (n+1) = fact n × (n+1) < n^{n-1} × (n+1). Need < (n+1)^n. Since n^{n-1} < (n+1)^{n-1}...\
+          \ hmm, is n^{n-1}(n+1) < (n+1)^n? That's n^{n-1} < (n+1)^{n-1}, true since n < n+1 and exponent\
+          \ ≥1. But proving that via induction needs monotonicity of pow: n ≤ n+1 implies n^{n-1} ≤ (n+1)^{n-1}.\
+          \ Lemma Nat.pow_le_mono_r: a≠0 → b ≤ c → a^b ≤ a^c. For different bases: there's Nat.pow_le_mono_l?\
+          \ In Coq stdlib: Nat.pow_le_mono_r : forall a b c, a <> 0 -> b <= c -> a ^ b <= a ^ c. That's\
+          \ for fixed base. For fixed exponent: Nat.pow_le_mono_l : a <= b -> a^c <= b^c? Let me check\
+          \ — I believe it exists: `Nat.pow_le_mono_l : forall a b c, a <= b -> 0 < c -> a ^ c <= b ^\
+          \ c`? Something like that. Actually the standard lemma is `Nat.pow_le_mono_l : forall a b c,\
+          \ a <= b -> a ^ c <= b ^ c`? Hmm, that's false for c=0? No, 1 ≤ 1 fine. Actually with c=0 both\
+          \ are 1, fine. I think it's `Nat.pow_le_mono_l : forall a b c, a <= b -> 0 <= c -> a^c <= b^c`?\
+          \ Let me search.\n\nAlternatively induction differently: prove strong claim: fact n < n^(n-1)\
+          \ with n-1 as nat subtraction. Induction on n starting from base 3.\n\nBase: n=3: fact 3 = 6\
+          \ < 3^2 = 9. nia.\n\nStep: n+1 ≥ 3 means n ≥ 2. IH applies only if n ≥ 3; for n=2 need special\
+          \ case. Hmm. Better: strong induction or handle n=2 case separately.\n\nApproach: induction\
+          \ on n with case n=2 → n=3 (base 3: goal fact 3 < 3^2) and n≥3: IH gives fact n < n^(n-1). Goal:\
+          \ fact (S n) < S n ^ (S n - 1). fact (S n) = fact n * S n. S n - 1 = n (since S n ≥ 1). So goal:\
+          \ fact n * S n < S n ^ n. From IH: fact n < n^(n-1) (with n ≥ 3, n-1 = n - 1 nonzero). Then\
+          \ fact n * S n < n^(n-1) * S n. Need n^(n-1) * (n+1) ≤ (n+1)^n, i.e. n^(n-1) ≤ (n+1)^(n-1) since\
+          \ n-1 ≥ 1. Via pow_le_mono_l.\n\nNeed: n^(n-1) * S n ≤ S n ^ n? Since n^(n-1) ≤ (S n)^(n-1),\
+          \ then n^(n-1) * S n ≤ (S n)^(n-1) * S n = (S n)^(n-1+1) = (S n)^n. Strict from IH: fact n <\
+          \ n^(n-1), so fact n * S n < n^(n-1) * S n ≤ (S n)^n. \n\nHandle nat subtraction: IH says fact\
+          \ n < n ^ (n - 1). With n ≥ 3, replace n - 1 with something. Goal after simplification: fact\
+          \ (S n) = fact n * S n, S n - 1 = n. So goal fact n * S n < S n ^ n. Using IH: fact n < n^(n-1).\
+          \ n - 1 ≥ 1. Write n = (n-1)+1. n^(n-1) = n^((n-1)) * n^1? n^((n-1)+1) = n^(n-1) * n^1. And\
+          \ (S n)^n = (S n)^(n-1+1) = (S n)^(n-1) * (S n)^1 = (S n)^(n-1) * S n.\n\nSo: fact n * S n <\
+          \ n^(n-1) * S n (from IH, S n > 0). And n^(n-1) * S n = n^((n-1)+1) ≤ ... hmm need n^(n-1) ≤\
+          \ (S n)^(n-1): use pow_le_mono_l with n ≤ S n. Let me check the exact name/signature. Search.\n\
+          \nAlso careful: pow lemma for nat: Nat.pow_le_mono_l : forall a b c, a <= b -> a ^ c <= b ^\
+          \ c. I'll check with SearchRocq.\n\nAlso fact (S n) = fact n * S n: simpl gives S n * fact n\
+          \ I think (fact is defined recursively on n with multiplication: fact (S n) = S n * fact n).\
+          \ Standard: `fact (S n) = S n * fact n`. Yes simpl unfolds.\n\nAlso need exponent replacement:\
+          \ replace (S n - 1) with n by lia. And n ^ n vs n ^ (n-1) * n: use Nat.pow_add_r: a^(b+c) =\
+          \ a^b * a^c. n = (n-1) + 1.\n\nPlan script:\n\n```\nintros n Hn.\ninduction n as [|n IH].\n\
+          - lia.\n- destruct (Nat.le_gt_cases 3 n) as [H3|Hgt].\n  + (* n >= 3 *) ...\n  + (* n < 3 *)\
+          \ assert (n = 2) by lia. subst. simpl. nia.\n```\n\nWait base n=0 handled by lia. For step with\
+          \ n=2: goal fact 3 < 3^2 → 6 < 9, simpl then lia? fact 3 = 3*2*1 = 6. simpl may compute. nia\
+          \ or lia after simpl should work.\n\nFor n ≥ 3:\n```\nspecialize (IH H3).\nreplace (S n - 1)\
+          \ with n by lia.\nsimpl.\nassert (Hn1 : 1 <= n - 1) by lia.\nassert (Hp : n ^ (n - 1) <= S n\
+          \ ^ (n - 1)) by (apply Nat.pow_le_mono_l; lia).\nassert (H : n ^ (n-1) * S n = n ^ ((n-1) +\
+          \ 1)) by (rewrite Nat.pow_add_r; lia).\n```\nHmm, lia won't prove that; use f_equal? Actually\
+          \ `rewrite <- Nat.pow_add_r`? Let me do: replace n with (n-1+1) by lia. Then n^n = n^(n-1+1)\
+          \ = n^(n-1) * n^1 via Nat.pow_add_r.\n\nGoal after simpl and replace: fact n * S n < S n ^ n.\
+          \ Wait simpl makes fact (S n) = S n * fact n. And RHS S n ^ n after replace (S n - 1) with n.\
+          \ Also careful: simpl might unfold S n ^ n into something? simpl on S n ^ n: pow is defined\
+          \ on nat exponent with fixpoint on exponent: S n ^ S m... exponent n is a variable so no reduction?\
+          \ Actually the base S n, exponent n variable — pow recurses on exponent, so n is a variable,\
+          \ no unfold. Fine.\n\nSo:\n```\n+ specialize (IH H3).\n  replace (S n - 1) with n by lia.\n\
+          \  simpl.\n  (* goal: S n * fact n < S n ^ n *)\n  assert (Hp : n ^ (n - 1) <= S n ^ (n - 1))\
+          \ by (apply Nat.pow_le_mono_l; lia).\n  assert (Heq : n ^ n = n ^ (n - 1) * n) by (replace n\
+          \ with (n - 1 + 1) at 1 by lia; rewrite Nat.pow_add_r; simpl; ring).\n```\nHmm careful with\
+          \ replace at occurrence. Alternative: rewrite <- Nat.pow_add_r? Heq direction: n^n = n^(n-1)\
+          \ * n^1. Do:\n```\nassert (Heq : n ^ n = n ^ (n - 1) * n ^ 1).\n{ replace n with (n - 1 + 1)\
+          \ at 1 by lia. rewrite Nat.pow_add_r. reflexivity. }\nrewrite Heq.\n```\nWait \"at 1\" — the\
+          \ occurrence of n in n^n: first occurrence of n... replace n with (n-1+1) at 1: goal n ^ n =\
+          \ n ^ (n-1) * n^1. Occurrences of n: LHS exponent 1, RHS (n-1) has n, n^1 has n. Occurrence\
+          \ order: LHS n (occurrence 1), RHS n-1's n (occurrence 2), n^1's n (occurrence 3). But n-1 contains...\
+          \ also \"1\" in n-1? n-1: term Nat.sub n 1. So occurrence 1 is the exponent on LHS. Good. But\
+          \ careful replace might loop? replace n with (n-1+1): the new term contains n, no loop since\
+          \ it's one replacement of occurrence 1.\n\nThen:\n```\nassert (Hmul : fact n < n ^ (n - 1) *\
+          \ n) by nia.\n```\nHmm, from IH: fact n < n^(n-1), need fact n < n^(n-1) * n: multiply both\
+          \ sides by n>0: Nat.mul_lt_mono_pos_r. Then:\n\nGoal: S n * fact n < S n ^ n. Since fact n <\
+          \ n^(n-1), S n * fact n < S n * n^(n-1). And S n * n^(n-1) ≤ S n * S n^(n-1) = S n^(n-1) * S\
+          \ n = S n ^ (n-1) * S n^1 = S n^n.\n\nLet me structure:\n```\nassert (H1 : fact n < n ^ (n -\
+          \ 1)) by exact IH.\nassert (H2 : S n * fact n < S n * n ^ (n - 1)) by (apply Nat.mul_lt_mono_pos_l;\
+          \ lia).\n```\nNat.mul_lt_mono_pos_l: 0 < p -> n < m -> p*n < p*m? Signature: Nat.mul_lt_mono_pos_l\
+          \ : forall p n m, 0 < p -> n < m -> p * n < p * m. Goal S n * fact n < S n * n^(n-1): n=m fact,\
+          \ so apply Nat.mul_lt_mono_pos_l with lia? The n<m part is IH. apply Nat.mul_lt_mono_pos_l;\
+          \ [lia | exact IH]? Actually it might be stated as forall p n m : nat, 0 < p -> n < m -> p *\
+          \ n < p * m. apply needs to unify p := S n, n := fact n, m := n^(n-1). Then goals: 0 < S n;\
+          \ fact n < n^(n-1). So `apply Nat.mul_lt_mono_pos_l; [lia | exact IH]` — order might be different.\
+          \ Safer: `apply (Nat.mul_lt_mono_pos_l (S n)); assumption.` Hmm if signature is forall n m p,\
+          \ 0 < p -> n < m -> p * n < p * m then explicit args order differs. Use `intros; apply` messy.\
+          \ Alternative: use nia with IH in context — nia may handle: goal S n * fact n < S n ^ n given\
+          \ fact n < n^(n-1) and n ≥ 3? That's nonlinear: need n^(n-1) ≤ S n^(n-1) and S n * n^(n-1) =\
+          \ S n^n... nia treats n^n... wait goal RHS is S n ^ n which nia treats as opaque-ish but with\
+          \ pow support? nia does have some pow support ( treating b^e, only when exponents are concrete?\
+          \ For S n ^ n, exponents are variables — nia treats powers as atoms; S n ^ n is an atom, S n\
+          \ * n^(n-1) contains atoms n^(n-1) and S n * n^(n-1) — it can't relate atoms). So need explicit\
+          \ rewriting.\n\nBetter plan: rewrite the goal to avoid pow relationships:\n\nGoal: S n * fact\
+          \ n < S n ^ n.\n\nFacts: IH: fact n < n^(n-1). Hp: n^(n-1) ≤ S n^(n-1). Heq: n^n = n^(n-1) *\
+          \ n^1? Actually I need S n ^ n = S n^(n-1) * S n.\n\nChain: S n * fact n < S n * n^(n-1) ≤ S\
+          \ n * S n^(n-1) = S n^(n-1) * S n = S n ^ n.\n\nStep: rewrite goal using Nat.pow_add_r on S\
+          \ n ^ n: S n ^ n = S n ^ (n-1) * S n^1 = S n^(n-1) * S n.\n\nSo:\n```\nreplace (S n ^ n) with\
+          \ (S n ^ (n - 1) * S n).\n```\nProve by: rewrite <- Nat.pow_add_r? Hmm: S n ^ (n-1) * S n ^\
+          \ 1 = S n ^ ((n-1)+1). Need S n ^ n = that: replace n with (n-1+1) first then rewrite Nat.pow_add_r,\
+          \ simpl n^1.\n\nAlternative cleaner: use `Nat.pow_succ_r'`: a^(S b) = a * a^b. Since n as S\
+          \ m: n = S (n-1) since n ≥ 1... n ≥ 3 so n = S (n-1). replace n with S (n-1)? Both in exponent\
+          \ of S n ^ n. Then rewrite Nat.pow_succ_r' : a ^ S b = a * a ^ b. Hmm, but replace n with S\
+          \ (n-1) would affect all occurrences of n in the goal including S n * fact n and IH-side. Only\
+          \ goal though, IH unchanged but IH mentions n^(n-1)... replace in goal: goal S n * fact n <\
+          \ S n ^ n → occurrences of n: in S n (twice? S n appears twice: multiplier and base) and exponent.\
+          \ replace changes all occurrences by default. Could use `pattern`... messy.\n\nSimplest: establish\
+          \ equality lemma once:\n```\nassert (Heq : forall m a, a ^ S m = a * a ^ m) by (intros; rewrite\
+          \ Nat.pow_succ_r'; reflexivity).\n```\nHmm Nat.pow_succ_r' : a ^ S n = a * a ^ n exists in Nat?\
+          \ Let me just search. Actually I'll search stdlib for pow lemmas: Nat.pow_succ_r', Nat.pow_le_mono_l,\
+          \ Nat.pow_add_r.\n\nLet me do a SearchRocq call first.\n\nPlan: induction on n; case n ≤ 2 separately\
+          \ with n=2 base... wait induction from 0: goal for S n with hypothesis Hn: 3 ≤ S n i.e. n ≥\
+          \ 2. If n = 2, goal fact 3 < 3^2. If n ≥ 3, use IH.\n\nBut IH requires 3 ≤ n. So destruct: `destruct\
+          \ (Nat.eq_dec n 2)` or just `destruct n as [|[|[|m]]]` handling n=0,1,2,3, then induction? Alternative:\
+          \ induction on n after lia: Since for n≥3 we need IH at n, use standard induction but when n\
+          \ = 2 (step base) prove directly: goal fact 3 < 3 ^ 2: simpl gives 6 < 9, lia. For n ≥ 3, specialize\
+          \ IH.\n\nAlso careful: replace (S n - 1) with n by lia — goal is fact (S n) < S n ^ (S n - 1).\
+          \ Hmm the theorem: fact n < n^(n-1), goal after induction step: fact (S n) < S n ^ (S n - 1).\
+          \ lia proves S n - 1 = n. Good. Also for n = 2 case: goal fact 3 < 3 ^ 2 → simpl computes fact\
+          \ 3 = 6? fact (S (S (S O))) = 3 * 2 * 1 = 6 with simpl? fact definition: Fixpoint fact n :=\
+          \ match n with 0 => 1 | S m => S m * fact m end. simpl: 3 * (2 * 1) = ... simpl reduces: 3 *\
+          \ fact 2 → computes to 6? simpl on 3 * (2 * (1 * 1))? mult is fixpoint on first arg with S:\
+          \ 3*x = x + (x + (x + 0)) reduces yes. So 6 < 9, lia works after simpl.\n\nAlso replace (S n\
+          \ - 1) with n: but wait after simpl, does the term S n - 1 still appear? simpl might rewrite\
+          \ S n - 1 → n - 0? simpl on Nat.sub (S n) 1: sub recurses on first arg: sub (S n) 1 = sub n\
+          \ 0 = n. Yes! simpl reduces S n - 1 to n automatically. So goal: fact (S n) < S n ^ n, and simpl\
+          \ unfolds fact (S n) to S n * fact n. Goal: S n * fact n < S n ^ n. But careful: simpl also\
+          \ simplifies S n ^ n? pow recurses on exponent n (variable) — no. But it might rewrite S n as...\
+          \ no.\n\nBut wait: also the n=2 case: goal fact 3 < 3 ^ (3 - 1)? Original goal for S n with\
+          \ n replaced... induction gives goal fact (S n) < S n ^ (S n - 1) with Hn : 3 ≤ S n. For n=2:\
+          \ 3 ^ (3-1): simpl reduces 3-1 → 2, and 3^2 → 9. Good.\n\nNow for n ≥ 3 case: after simpl and\
+          \ replace, goal S n * fact n < S n ^ n, IH: fact n < n ^ (n - 1).\n\nNow: rewrite Nat.pow_add_r?\
+          \ Goal RHS S n ^ n. Write n = S (n-1)? Since n ≥ 3... Actually since n ≥ 1 (n ≥ 3), n - 1 <\
+          \ n and n = S (n-1). Use:\n```\nassert (Hn1 : S (n - 1) = n) by lia.\nrewrite Hn1 at ... \n\
+          ```\nHmm. Alternatively use pow_add_r with 1: \n```\nassert (Hrn : n = (n - 1) + 1) by lia.\n\
+          rewrite Hrn at 1? \n```\nGoal occurrences of n: S n * fact n < S n ^ n: n appears in S n (multiplier),\
+          \ fact n, and exponent. \"at 1\" — occurrence counting includes S n's n. Occurrence 1: in first\
+          \ S n. Ugh.\n\nBetter: transform RHS only:\n```\nrewrite (Nat.pow_add_r (S n) (n-1) 1).\n```\n\
+          This rewrites S n ^ ? Hmm Nat.pow_add_r : a ^ (b + c) = a ^ b * a ^ c. To rewrite S n ^ n we\
+          \ need n syntactically (n-1)+1. Not matching.\n\nAlternative approach: rewrite the equation\
+          \ in direction of smaller exponent. Add assert:\n```\nassert (Hpow : S n ^ n = S n * S n ^ (n\
+          \ - 1)).\n{ replace n with (S (n - 1)) at 2 by lia. rewrite Nat.pow_succ_r'. reflexivity. }\n\
+          ```\nHmm \"at 2\": occurrences of n in `S n ^ n = S n * S n ^ (n - 1)`: occurrence 1 in first\
+          \ S n, occurrence 2 the exponent, occurrence 3 in second S n, occurrence 4 in (n-1). Replace\
+          \ at 2: S n ^ S (n-1) = ... then Nat.pow_succ_r' : a ^ S b = a * a ^ b → S n * S n^(n-1). But\
+          \ wait replace with n → S (n-1) at 2 might fail because after replacement the goal contains\
+          \ n still, and replace requires proving S (n-1) = n? No — replace t1 with t2 at k requires proof\
+          \ t2 = t1 (or t1 = t2 depending). `replace a with b by tac` proves b = a? In Coq, `replace a\
+          \ with b` replaces a by b, needing b = a. by lia: S (n-1) = n, lia proves. Good.\n\nHmm but\
+          \ does occurrence counting at 2 work reliably? Risky. Alternative: prove Hpow by induction-free\
+          \ computation:\n\n```\nassert (Hpow : S n ^ n = S n * S n ^ (n - 1)).\n{ induction ... }\n```\n\
+          Simpler: use Nat.pow_succ_r with equation n = S (n-1):\nNat.pow_succ_r : a ^ S b = a * a ^ b\
+          \ (in Nat, there's Nat.pow_succ_r : forall a b, a ^ S b = a * a ^ b). So:\n```\nassert (Hpow\
+          \ : S n ^ n = S n * S n ^ (n - 1)).\n{ rewrite <- (Nat.succ_minus... }\n```\nAlternative: use\
+          \ lemma Nat.pow_add_r with n = 1 + (n-1):\n```\nassert (Hpow : S n ^ n = S n ^ 1 * S n ^ (n\
+          \ - 1)).\n{ rewrite <- Nat.pow_add_r. f_equal. lia. }\n```\nrewrite <- Nat.pow_add_r turns RHS\
+          \ S n^1 * S n^(n-1) into S n ^ (1 + (n-1)). Goal: S n ^ n = S n ^ (1 + (n-1)). Then f_equal?\
+          \ f_equal on _ ^ _ = _ ^ _: gives two goals n = 1 + (n-1) and S n = S n. f_equal generates goals\
+          \ for each differing subterm: S n = S n closed automatically by reflexivity? f_equal closes\
+          \ syntactically equal ones. So `f_equal. lia.` might leave one goal n = 1 + (n-1), lia closes.\
+          \ But careful: does f_equal also produce goal about... fine.\n\nActually simpler: `now rewrite\
+          \ <- Nat.pow_add_r` won't directly. Let me write:\n```\nassert (Hpow : S n ^ n = S n ^ 1 * S\
+          \ n ^ (n - 1)).\n{ rewrite <- Nat.pow_add_r. f_equal. lia. }\n```\nHmm f_equal on S n ^ n =\
+          \ S n ^ (1 + (n-1)): goals n = 1 + (n-1) and maybe S n = S n (auto-closed). Then lia. OK.\n\n\
+          Then rewrite Nat.pow_1_r: S n ^ 1 = S n. So Hpow : S n ^ n = S n * S n ^ (n-1).\n\nNow main\
+          \ chain:\nGoal: S n * fact n < S n ^ n.\nrewrite Hpow. Goal: S n * fact n < S n * S n ^ (n -\
+          \ 1).\nNow: S n * fact n < S n * n^(n-1) ≤ S n * S n^(n-1).\nassert (Hmono : n ^ (n - 1) <=\
+          \ S n ^ (n - 1)) by (apply Nat.pow_le_mono_l; lia).\nCheck Nat.pow_le_mono_l signature: I recall\
+          \ `Nat.pow_le_mono_l : forall a b c, a <= b -> a ^ c <= b ^ c`? In Coq stdlib: `Lemma pow_le_mono_l\
+          \ : forall a b c, a <= b -> a ^ c <= b ^ c.` Hmm is that true for c arbitrary? For c = 0: 1\
+          \ ≤ 1 ✓. In general a ≤ b → a^c ≤ b^c for nat, yes (monotone). But I think stdlib version is\
+          \ `Nat.pow_le_mono_l : forall a b c, a <= b -> a ^ c <= b ^ c`? Or with hypothesis 0 < c? Not\
+          \ needed for nat. Let me verify via search.\n\nThen:\nassert (H1 : S n * fact n < S n * n ^\
+          \ (n - 1)) by (apply Nat.mul_lt_mono_pos_l; lia).\nCheck signature: Nat.mul_lt_mono_pos_l :\
+          \ forall n m p, 0 < p -> n < m -> p * n < p * m. So apply: unifies p := S n, n := fact n, m\
+          \ := n^(n-1). Goals: 0 < S n (lia), fact n < n^(n-1) (exact IH). But goal orientation: goal\
+          \ S n * fact n < S n * n^(n-1) matches p * n < p * m ✓.\n\nHmm wait, but hypothesis naming:\
+          \ IH is `fact n < n ^ (n - 1)`. Yes.\n\nThen nia with H1 and Hmono: goal S n * fact n < S n\
+          \ * S n ^ (n-1). Given H1: S n * fact n < S n * n^(n-1) and Hmono: n^(n-1) ≤ S n^(n-1). nia\
+          \ needs to multiply: S n * fact n < S n * n^(n-1) ≤ S n * S n^(n-1). This is linear in the atoms\
+          \ fact n, n^(n-1), S n^(n-1) with coefficients... nia can handle: from Hmono, S n * n^(n-1)\
+          \ ≤ S n * S n^(n-1) (multiplying inequality by positive S n — nia should do via nonlinearity).\
+          \ And H1 strict. So goal follows. nia should close: it's essentially: x < y, y ≤ z, need x <\
+          \ c*z where x = S n * fact n, y = S n * n^(n-1), c*z = S n * S n^(n-1). From y ≤ c*z: linear\
+          \ combination. nia multiplies inequalities... y ≤ z' and c ≥ 1 → c*y ≤ c*z'? nia does handle\
+          \ products of inequalities (it's based on Positivstellensatz-ish with multiplication). Likely\
+          \ yes. But to be safe, derive directly:\n\nassert (H2 : S n * n ^ (n - 1) <= S n * S n ^ (n\
+          \ - 1)) by (apply Nat.mul_le_mono_l; exact Hmono).\nNat.mul_le_mono_l : n <= m -> p * n <= p\
+          \ * m. Then goal: from H1, H2: S n * fact n < S n * S n^(n-1). lia can't (atoms nonlinear? atoms\
+          \ are products S n * fact n etc. — lia treats each product as... no, lia fails on products).\
+          \ Use `transitivity (S n * n ^ (n - 1))`? \n\n```\netransitivity. exact H1. exact H2.\n```\n\
+          Hmm goal S n * fact n < S n * S n ^ (n-1). etransitivity with lt: lt is transitive, but etransitivity\
+          \ on Lt: works? `etransitivity` uses Transitive instance; Nat.lt is transitive (derived from\
+          \ le). Might work: creates goal S n * fact n < ?mid and ?mid < S n * S n^(n-1). Hmm unification\
+          \ of ?mid with H1's RHS and H2's LHS via exact. Should work but risky. Safer: \n\n```\napply\
+          \ Nat.lt_le_trans with (S n * n ^ (n - 1)).\n- exact H1.\n- exact H2.\n```\nNat.lt_le_trans\
+          \ : n < m -> m <= p -> n < p. Signature: forall n m p, n < m -> m <= p -> n < p. `apply Nat.lt_le_trans.`\
+          \ then goals: S n * fact n < ?m, ?m <= S n * S n^(n-1). Then exact H1 / exact H2? First goal:\
+          \ ?m determined by H1 when exact. Order: apply creates two goals; use bullets or `apply Nat.lt_le_trans\
+          \ with (m := S n * n ^ (n - 1)); [exact H1 | exact H2]`. \n\nNow double check `Nat.pow_le_mono_l`\
+          \ existence. Let me search. Also check fact definition name (`fact`), and Nat.pow_succ_r / pow_1_r.\n\
+          \nAlso the destruct for n < 3: in step case n ≥ 2. Cases: n = 2 → direct; n ≥ 3 → IH. Use:\n\
+          ```\ndestruct (Nat.le_gt_cases 3 n) as [H3 | Hlt].\n- ... IH ...\n- assert (n = 2) by lia. subst\
+          \ n. simpl. lia.\n```\nWait after destruct, IH is `3 <= n -> fact n < n ^ (n - 1)` (not yet\
+          \ specialized). specialize (IH H3) in first branch. Good.\n\nBut careful with replace (S n -\
+          \ 1) with n by lia: that must happen before/after? Do it right after induction in step branch:\n\
+          ```\n- replace (S n - 1) with n by lia. simpl.\n```\nHmm but simpl after replace: goal fact\
+          \ (S n) < S n ^ n. simpl unfolds fact (S n) → S n * fact n. But wait: does simpl also try to\
+          \ reduce S n ^ n? pow fixpoint on exponent: exponent n variable → no reduction. OK.\n\nActually\
+          \ order: do simpl first? simpl would reduce S n - 1 → n automatically (sub (S n) 1 → sub n 0\
+          \ → n). Let me just do simpl first and check the -1 gone. sub (S n) (S 0) → sub n 0 → n. Yes\
+          \ simpl reduces. So `simpl.` gives goal `S n * fact n < S n ^ n`. But also in the n=2 case,\
+          \ simpl reduces everything to numbers: fact 3 < 3^2 → 6 < 9. Good.\n\nBut hold on: does simpl\
+          \ reduce `3 ^ (3 - 1)`: 3 - 1 = 2 (both literals, sub computes), pow 3 2 = 9. Yes simpl computes\
+          \ on literals. And fact 3 → 6. Then lia. \n\nBut wait — in the general case, after `simpl`,\
+          \ is it exactly `S n * fact n < S n ^ n`? simpl on fact (S n) gives S n * fact n. Good.\n\n\
+          Hmm, one concern: `replace (S n - 1) with n by lia` — I'll rely on simpl instead. But the theorem\
+          \ statement: fact n < n ^ (n - 1). After induction n as [|n IH], second goal: fact (S n) < S\
+          \ n ^ (S n - 1) with Hn : 3 ≤ S n. Hmm wait, actually induction on n when hypothesis 3 ≤ n already\
+          \ introduced: Hn : 3 ≤ n in context; induction n would... need to clear Hn or generalize. `intros\
+          \ n Hn. induction n as [|n IH].` — Hn depends on n, induction n fails (\"Abstracting over n...\
+          \ Hn depends\"). Need to revert Hn or destruct. Common fix: `intros n. induction n as [|n IH];\
+          \ intros Hn.` Wait after induction, each goal has Hn : 3 ≤ 0 / 3 ≤ S n. So:\n\n```\nintros n.\n\
+          induction n as [|n IH]; intros Hn.\n- lia.\n- ...\n```\nWait goal after `intros n` is `3 <=\
+          \ n -> fact n < n^(n-1)`. induction n: base goal `3 <= 0 -> ...` lia works (intro then lia or\
+          \ `lia` handles? goal is implication; lia can't intro? Actually lia does intro hypotheses? lia\
+          \ works on goal with implications? No — lia doesn't intro automatically? Actually lia does handle\
+          \ goals that are... I think lia requires goal to be arithmetic proposition; `3 <= 0 -> fact\
+          \ 0 < 0^(0-1)` is an implication — lia can't. So `- intros; lia.` Base: 3 ≤ 0 → contradiction:\
+          \ intros Hn; lia. Fine: `- intros Hn. lia.`\n\nStep goal: `3 <= S n -> fact (S n) < S n ^ (S\
+          \ n - 1)` with IH : 3 <= n -> fact n < n ^ (n - 1).\n\nThen:\n```\nintros Hn. simpl.\ndestruct\
+          \ (Nat.le_gt_cases 3 n) as [H3 | Hlt].\n- specialize (IH H3).\n  assert (Hpow : S n ^ n = S\
+          \ n * S n ^ (n - 1)).\n  { rewrite <- Nat.pow_add_r. f_equal. lia. }\n  rewrite Hpow.\n  assert\
+          \ (Hmono : n ^ (n - 1) <= S n ^ (n - 1)) by (apply Nat.pow_le_mono_l; lia).\n  assert (H1 :\
+          \ S n * fact n < S n * n ^ (n - 1)) by (apply Nat.mul_lt_mono_pos_l; lia).\n  assert (H2 : S\
+          \ n * n ^ (n - 1) <= S n * S n ^ (n - 1)) by (apply Nat.mul_le_mono_l; exact Hmono).\n  apply\
+          \ Nat.lt_le_trans with (m := S n * n ^ (n - 1)); [exact H1 | exact H2].\n- assert (n = 2) by\
+          \ lia. subst n. simpl. lia.\n```\n\nWait: after simpl in step, the `- 1` should already be reduced.\
+          \ But also `Nat.pow_add_r` rewrite inside Hpow assert: goal `S n ^ n = S n * S n ^ (n - 1)`.\
+          \ rewrite <- Nat.pow_add_r: RHS is S n * S n ^ (n-1). Is that S n ^ 1 * S n ^ (n-1)? Syntactically\
+          \ S n * S n^(n-1) vs pattern ?a ^ ?b * ?a ^ ?c — S n is not syntactically S n ^ 1. So rewrite\
+          \ <- Nat.pow_add_r fails! Need to first rewrite Nat.pow_1_r backwards: change S n to S n ^ 1?\
+          \ `rewrite <- (Nat.pow_1_r (S n))`? Nat.pow_1_r : a ^ 1 = a. rewrite <- turns a into a^1: `rewrite\
+          \ <- (Nat.pow_1_r (S n) at 1)`? Ugh occurrence issues again (S n appears twice).\n\nAlternative:\
+          \ use Nat.pow_succ_r' / Nat.pow_succ_r: a ^ S b = a * a ^ b. Then need n = S (n-1). Do:\n```\n\
+          assert (Hpow : S n ^ n = S n * S n ^ (n - 1)).\n{ replace (S (n - 1)) with n at 2 by lia. rewrite\
+          \ Nat.pow_succ_r'. reflexivity. }\n```\nHmm `replace t1 with t2 at 2`: replaces occurrence 2\
+          \ of t1 = S (n-1)? But S (n-1) doesn't appear in the goal! replace requires t1 present. Not\
+          \ usable.\n\nBetter: prove Hpow via Nat.pow_succ_r' applied to rewritten exponent:\n```\nassert\
+          \ (Hpow : forall m, S n ^ S m = S n * S n ^ m) by (intros; rewrite Nat.pow_succ_r'; reflexivity).\n\
+          assert (Hn1 : n = S (n - 1)) by lia.\nrewrite Hn1 at 2? \n```\nHmm occurrence counting again.\
+          \ Occurrences of n in goal `S n * fact n < S n ^ n` after rewrite Hpow... \n\nAlternative cleaner\
+          \ approach: avoid the S n ^ n rewrite entirely; instead work with the LHS and IH.\n\nGoal: S\
+          \ n * fact n < S n ^ n.\nIH: fact n < n ^ (n - 1).\nStrategy: prove S n ^ n = S n * S n ^ (n\
+          \ - 1) once. The equality Hpow is the only tricky part. Prove it as:\n\n```\nassert (Hpow :\
+          \ S n ^ n = S n * S n ^ (n - 1)).\n{ assert (Hn1 : n = S (n - 1)) by lia.\n  rewrite Hn1 at\
+          \ 2.  (* hmm which occurrence *)\n  ...\n}\n```\n\nOccurrences of n inside the assert goal `S\
+          \ n ^ n = S n * S n ^ (n - 1)`: they are subterms of S n: n appears as argument of S three times\
+          \ plus exponent, plus in (n-1) — the display `S n` each contains n. Occurrence 1: first S n's\
+          \ n, 2: exponent n, 3: second S n's n, 4: (n-1)'s n. rewrite Hn1 at 2 → S n ^ S (n-1) = S n\
+          \ * S n ^ (n-1). Then rewrite Nat.pow_succ_r' : a ^ S b = a * a ^ b → S n * S n^(n-1) = S n\
+          \ * S n^(n-1). reflexivity. But Nat.pow_succ_r' — does it exist in Nat? There's `Nat.pow_succ_r\
+          \ : forall a b, a ^ S b = a * a ^ b`? In Coq stdlib (Peano): `Lemma pow_succ_r : forall a b,\
+          \ a^(S b) = a * a^b.` I believe `Nat.pow_succ_r'` is the un-flipped version: `pow_succ_r' :\
+          \ forall a b, a ^ S b = a * a ^ b` while `pow_succ_r : forall n m, 0 <= m -> n ^ (m+1) = ...`?\
+          \ Hmm in newer Coq, Nat.pow_succ_r : forall a b, 0 <= b -> a ^ S b = a * a ^ b? There are both;\
+          \ search will tell.\n\nBut the occurrence-counting is fragile. Alternative: avoid by rewriting\
+          \ inside a dedicated assert where occurrences are unambiguous:\n\n```\nassert (Hpow : S n ^\
+          \ n = S n * S n ^ (n - 1)).\n{ assert (Hn1 : n = S (n - 1)) by lia.\n  rewrite Hn1 at 2. rewrite\
+          \ Nat.pow_succ_r'. reflexivity. }\n```\nWait actually in `rewrite Hn1 at 2` — hmm, but after\
+          \ rewriting, does goal contain n still? Yes but that's fine.\n\nRisk: occurrence numbering might\
+          \ count differently (e.g., hidden occurrences). Let me instead structure to avoid:\n\n```\n\
+          assert (Hpow : forall m : nat, S n ^ S m = S n * S n ^ m).\n{ intros m. rewrite Nat.pow_succ_r'.\
+          \ reflexivity. }\n```\nThen need to convert n to S (n-1) only in the exponent. Trick: state\
+          \ assert differently:\n\n```\nassert (Hpow : S n ^ (S (n - 1)) = S n * S n ^ (n - 1)) by (intros;\
+          \ apply Hpow... \n```\nHmm: \n```\nassert (He : S n ^ (S (n - 1)) = S n * S n ^ (n - 1)) by\
+          \ (rewrite Nat.pow_succ_r'; reflexivity).\nassert (Hn1 : n = S (n - 1)) by lia.\nrewrite Hn1.\
+          \ (* rewrites ALL n occurrences — bad *)\n```\n\nUse `rewrite <- He`? He's LHS S n ^ (S (n-1));\
+          \ goal has S n ^ n. Not matching syntactically.\n\nOK alternative: work with subtraction directly.\
+          \ Actually there might be a cleaner route: Nat.pow_succ_r' with the equation proven by `ring`-style:\
+          \ use `f_equal`-free approach:\n\n```\nassert (Hpow : S n ^ n = S n * S n ^ (n - 1)).\n{ rewrite\
+          \ <- (Nat.succ_pred ...)? \n```\n\nHmm. Another approach: generalize the goal over the exponent.\
+          \ Set m := n - 1 via remember? \n\n```\nremember (n - 1) as m eqn:Hm.\n```\nGoal: S n * fact\
+          \ n < S n ^ n, with Hm : m = n - 1, and IH: fact n < n ^ m? No — IH has n ^ (n-1) which becomes\
+          \ n ^ m after remember (remember rewrites everywhere including IH!). Then n = S m? From Hm:\
+          \ n - 1 = m with n ≥ 3 → n = S m. Then rewrite: goal S (S m) * fact (S m)... wait fact n also\
+          \ becomes fact (S m), IH: fact (S m) < S m ^ m. Goal: S (S m) * fact (S m) < S (S m) ^ (S m).\
+          \ Then rewrite Nat.pow_succ_r' : a ^ S b = a * a ^ b: goal RHS S (S m) ^ S m → S (S m) * S (S\
+          \ m) ^ m. \n\n```\nremember (n - 1) as m eqn:Hm.\nassert (Hn : n = S m) by lia.\nrewrite Hn.\n\
+          (* IH : fact (S m) < S m ^ m  (was n ^ (n-1)) *)\n(* goal : S (S m) * fact (S m) < S (S m) ^\
+          \ S m *)\nrewrite Nat.pow_succ_r'.\n```\nWait careful: does remember rewrite IH? IH : fact n\
+          \ < n ^ (n - 1). remember (n-1) as m replaces n - 1 by m in all hypotheses and goal: IH becomes\
+          \ fact n < n ^ m. Hm : m = n - 1. Then rewrite Hn (n = S m): replaces n everywhere: IH : fact\
+          \ (S m) < S m ^ m, goal: S (S m) * fact (S m) < S (S m) ^ (S m)? Goal originally S n * fact\
+          \ n < S n ^ n → S (S m) * fact (S m) < S (S m) ^ (S m). Wait n ^ n → S m ^ S m? n ^ n: both\
+          \ occurrences → S m ^ S m. Good.\n\nThen rewrite Nat.pow_succ_r': S (S m) ^ S m = S (S m) *\
+          \ S (S m) ^ m. Goal: S (S m) * fact (S m) < S (S m) * S (S m) ^ m.\n\nThen chain: fact (S m)\
+          \ < S m ^ m (IH). Need: S m ^ m ≤ S (S m) ^ m (pow_le_mono_l), so S (S m) * fact (S m) < S (S\
+          \ m) * S m ^ m ≤ S (S m) * S (S m) ^ m. Then lt_le_trans. But careful: `lia` in asserts like\
+          \ Hn : n = S m — needs n ≥ 3... wait we're in branch n ≥ 3, Hn : 3 ≤ n given, Hm : m = n - 1.\
+          \ lia proves n = S m? m = n - 1, n ≥ 3 ≥ 1 → n - 1 = m → n = m + 1 = S m. lia handles truncated\
+          \ sub fine here since n ≥ 1 ensures consistency. ✓.\n\nBut hold on — does remember interact\
+          \ with the `Nat.le_gt_cases` destruct? Order: do destruct first, specialize IH, then remember.\
+          \ After specialize (IH H3), IH : fact n < n ^ (n - 1). remember (n - 1) as m eqn:Hm — rewrites\
+          \ IH and goal. Fine.\n\nBut wait — simpl was applied earlier: goal after simpl: S n * fact n\
+          \ < S n ^ n. Hmm, actually is that right? Original goal: fact (S n) < S n ^ (S n - 1). simpl:\
+          \ fact (S n) → S n * fact n; S n - 1 → n. So goal: S n * fact n < S n ^ n. ✓.\n\nNow Hmono:\
+          \ S m ^ m ≤ S (S m) ^ m: apply Nat.pow_le_mono_l; lia. Need lemma existence.\n\nH1: S (S m)\
+          \ * fact (S m) < S (S m) * S m ^ m: apply Nat.mul_lt_mono_pos_l; [lia | exact IH].\n\nH2: S\
+          \ (S m) * S m ^ m ≤ S (S m) * S (S m) ^ m: apply Nat.mul_le_mono_l; exact Hmono. Nat.mul_le_mono_l\
+          \ : forall n m p, n <= m -> p * n <= p * m. ✓ (name check needed).\n\nFinal: apply Nat.lt_le_trans\
+          \ with (m := S (S m) * S m ^ m); [exact H1 | exact H2].\n\nHmm actually wait — in the remember\
+          \ approach, I could avoid remembering and instead handle differently... but the m approach is\
+          \ clean. But one more concern: `rewrite Hn` — rewriting n = S m rewrites all occurrences of\
+          \ n including inside Hm (Hm : m = n - 1 becomes m = S m - 1, harmless) and H3 (3 ≤ n → 3 ≤ S\
+          \ m, harmless). Also rewrites IH and goal as described. But careful: Hn : n = S m; rewrite Hn\
+          \ rewrites occurrences of n with S m — but S m contains m, not n, no loop. ✓.\n\nActually, wait:\
+          \ does `rewrite Hn` also rewrite n in IH? Yes, rewrite rewrites in goal only by default! rewrite\
+          \ affects only the goal, not hypotheses. IH still says fact n < n ^ m with n not rewritten.\
+          \ Hmm. That's a problem: goal would be in terms of S m, IH in terms of n. Then exact IH won't\
+          \ match.\n\nFix: rewrite Hn in IH as well: `rewrite Hn in IH.` Or use `rewrite Hn in *`. Let\
+          \ me do:\n```\nrewrite Hn in IH |- *.\n```\nHmm `|- *`? The syntax is `rewrite Hn in IH; rewrite\
+          \ Hn.` or `rewrite Hn in IH |- *.`? Actually the standard is `rewrite Hn in IH |- *` — hmm,\
+          \ correct syntax: `in IH |- *`. Yes: `rewrite Hn in IH |- *.` Hmm wait it's `in IH |- *`? The\
+          \ goal is denoted `*`? Convention: `H |- *` means all hypotheses and goal. `IH |- *` means IH\
+          \ and everything... Actually `rewrite H in H' |- *` rewrites in H' and in goal and in all other\
+          \ hypotheses? `*` after `|-` refers to the goal. `rewrite Hn in IH |- *` — I think that rewrites\
+          \ in IH and the goal. Fine. Or simply `rewrite Hn in IH. rewrite Hn.`\n\nAlso H3 : 3 ≤ n unused\
+          \ after; fine.\n\nAlso careful: after rewrite Hn in IH: IH : fact (S m) < S m ^ m. And n is\
+          \ replaced by S m everywhere in goal: S n * fact n < S n ^ n → S (S m) * fact (S m) < S (S m)\
+          \ ^ (S m). ✓\n\nThen rewrite Nat.pow_succ_r' in goal: pattern a ^ S b matches S (S m) ^ S m\
+          \ with a = S (S m), b = m. But wait — could it also match something else? Only one pow in goal.\
+          \ But actually does it match S (S m) ^ S m — the exponent S m is literally S m ✓. Result: S\
+          \ (S m) * S (S m) ^ m. Hmm, Nat.pow_succ_r' : a ^ S b = a * a ^ b. Goal becomes S (S m) * fact\
+          \ (S m) < S (S m) * S (S m) ^ m. ✓\n\nNow double-check lemma names with a search call. Let me\
+          \ search for:\n- Nat.pow_le_mono_l\n- Nat.mul_lt_mono_pos_l\n- Nat.mul_le_mono_l\n- Nat.pow_succ_r'\n\
+          - Nat.lt_le_trans\n\nAlso check that `fact` is accessible (Arith imported, fact from Nat / Arith.Factorial).\
+          \ The theorem already references fact so it's in scope.\n\nBase case n=2: after simpl, goal\
+          \ `6 < 9`? Wait goal was fact (S n) < S n ^ (S n - 1) with n := 2 → fact 3 < 3 ^ (3 - 1). simpl\
+          \ → 6 < 9. But careful: simpl might reduce to 6 < 9? fact 3 = 3 * fact 2 = 3 * (2 * fact 1)\
+          \ = 3 * (2 * (1 * fact 0)) = 3 * (2 * (1 * 1)) → simpl computes products with literals → 6.\
+          \ pow 3 2 → 9. Yes. lia.\n\nAlso the case Hlt: n < 3 and Hn : 3 ≤ S n gives n ≤ 2, and n ≥ 2\
+          \ (from... hmm actually Hn : 3 ≤ S n means n ≥ 2). So n = 2. `assert (n = 2) by lia. subst.`\
+          \ But if n could be < 2? Hn: 3 ≤ S n → n ≥ 2. And Hlt: n < 3 → n ≤ 2. So n = 2. ✓ subst n.\n\
+          \nWait: but if n = 2 substitution: IH mentions n... IH : 3 ≤ n -> fact n < n ^ (n-1) becomes\
+          \ about 2, fine. subst replaces n by 2 everywhere.\n\nEdge: what about n ≥ 3 branch, need IH\
+          \ specialized: `specialize (IH H3).` Wait IH's statement: 3 ≤ n -> fact n < n ^ (n - 1). H3\
+          \ : 3 ≤ n. specialize (IH H3) → IH : fact n < n ^ (n - 1). ✓\n\nOne more check on Nat.pow_succ_r'\
+          \ — in recent Coq (MathComp-free, stdlib Numbers): `Nat.pow_succ_r : forall a b, a ^ S b = a\
+          \ * a ^ b`? In Coq's Nat module (from Numbers NatInt / NZPow): `pow_succ_r : forall a b, 0 <=\
+          \ b -> a ^ (S b) = a * a ^ b`? For nat, `0 <= b` trivial but present as hypothesis. There's\
+          \ also `Nat.pow_succ_r'` : a ^ S b = a * a ^ b without hypothesis. I'll verify via search.\n\
+          \nLet me also double check `Nat.pow_le_mono_l` signature: I believe `Nat.pow_le_mono_l : forall\
+          \ a b c, a <= b -> a ^ c <= b ^ c`. Hmm actually I recall it might be `Nat.pow_le_mono_l : forall\
+          \ a b c, a <= b -> a ^ c <= b ^ c` — yes for nat. Let me verify.\n\nDo one SearchRocq call with\
+          \ multiple checks? The tool takes one command. I can make multiple tool calls in one block.\
+          \ Let me issue several Check/Search commands in parallel."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3591
+        output_tokens: 11609
+        cached_input_tokens: 2422
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 3591
+      input_tokens_details:
+        cached_tokens: 2422
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 11609
+      output_tokens_details:
+        reasoning_tokens: 11479
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 15200
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: Check Nat.pow_le_mono_l.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Nat.pow_le_mono_l
+                 : forall a b c : nat, a <= b -> a ^ c <= b ^ c
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: Check Nat.mul_lt_mono_pos_l.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Nat.mul_lt_mono_pos_l
+                 : forall p n m : nat, 0 < p -> n < m <-> p * n < p * m
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: Check Nat.mul_le_mono_l.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Nat.mul_le_mono_l
+                 : forall n m p : nat, n <= m -> p * n <= p * m
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: Check Nat.pow_succ_r'.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Nat.pow_succ_r'
+                 : forall a b : nat, a ^ S b = a * a ^ b
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_nfactltnexpnm1ngt3 :
+              forall (n : nat),
+                3 <= n ->
+                fact n < n^(n - 1).
+            ```
+
+            ## Informal statement
+
+            Show that for any integer $n \geq 3$, we have $n! < n^{n-1}$.
+
+            ## Informal proof sketch
+
+            The term $n (n-1) \dots (n-(n-3))$ is composed of $n-2$ terms smaller or equal to
+               $n$, so $n (n-1) \dots (n-(n-3)) \leq n^{n-2}$. Since $n \geq 3 > 2 \times 1$, we
+               have:
+               $$n! = \left( n (n-1) \dots (n-(n-3)) \right) \times (2 \cdot 1) > n^{n-2} \times n =
+               n^{n-1}$$
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: I'll verify the exact names and signatures of the arithmetic lemmas I plan to use
+              before writing the proof.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Check Nat.pow_le_mono_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.mul_lt_mono_pos_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.mul_le_mono_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.pow_succ_r'.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.pow_le_mono_l.
+          result: |-
+            Nat.pow_le_mono_l
+                 : forall a b c : nat, a <= b -> a ^ c <= b ^ c
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.mul_lt_mono_pos_l.
+          result: |-
+            Nat.mul_lt_mono_pos_l
+                 : forall p n m : nat, 0 < p -> n < m <-> p * n < p * m
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.mul_le_mono_l.
+          result: |-
+            Nat.mul_le_mono_l
+                 : forall n m p : nat, n <= m -> p * n <= p * m
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.pow_succ_r'.
+          result: |-
+            Nat.pow_succ_r'
+                 : forall a b : nat, a ^ S b = a * a ^ b
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: I'll test my planned proof structure in the REPL first.
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: Check fact.
+          - name: SearchRocq
+            args:
+              command: 'Goal forall n : nat, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)) -> fact (S
+                (S (S (S n)))) < (S (S (S (S n)))) ^ (S (S (S n))). intros n IH. change (fact (S (S (S
+                (S n))))) with (S (S (S (S n))) * fact (S (S (S n)))). rewrite (Nat.pow_succ_r'' (S (S
+                (S (S n)))) (S (S n))). apply Nat.lt_le_trans with (m := S (S (S (S n))) * (S (S (S n)))
+                ^ (S (S n))). apply Nat.mul_lt_mono_pos_l. lia. exact IH. apply Nat.mul_le_mono_l. apply
+                Nat.pow_le_mono_l. lia. Qed.'
+        finish_reason: tool_calls
+        reasoning_content: "Now the plan: induction on n. For the step, fact (S n) = fact n * S n < n^(n-1)\
+          \ * S n. And n^(n-1) * S n vs (S n)^n? Wait, goal is fact (S n) < (S n)^((S n) - 1) = (S n)^n.\
+          \ Hmm, (S n) - 1 = n.\n\nIH: fact n < n^(n-1) with 3 <= n. Need fact n * (n+1) < (n+1)^n.\n\n\
+          We have n^(n-1) * (n+1) ≤ (n+1)^(n-1) * (n+1) = (n+1)^n by pow_le_mono_l (n <= n+1). So need\
+          \ fact n * (n+1) < n^(n-1) * (n+1), which follows from mul_lt_mono_pos_l with p = n+1 and IH.\n\
+          \nBase case n=3: fact 3 = 6 < 3^2 = 9. But induction starts... Actually we do induction on n\
+          \ with hypothesis 3 <= n. Standard approach: prove forall n, fact n < n^(n-1) by induction,\
+          \ then specialize. Or do strong-ish: destruct n as [|[|[|n]]] to handle base cases 0,1,2 trivially?\
+          \ Goal is 3 <= n -> fact n < n^(n-1). Induction on n: base goal 3 <= 0 -> fact 0 < 0^(0-1).\
+          \ 0^(0-1) = 0^0 = 1, fact 0 = 1, so 1 < 1 false — lia can't prove since it's false! Actually\
+          \ goal is 3 <= 0 -> ... which is vacuously true, lia handles via intro.\n\nStep: n with IH:\
+          \ 3 <= n -> fact n < n^(n-1); goal 3 <= S n -> fact (S n) < S n ^ (S n - 1).\n\nIf n = 0: S\
+          \ n = 1, goal 3 <= 1 -> false, lia. If n = 1: 3 <= 2 -> false. If n = 2: S n = 3, goal fact\
+          \ 3 < 3^2. fact 3 = 6, 3^2 = 9. Need computation: simpl or compute. fact (S 2) = fact 3. Actually\
+          \ with n = 2, fact (S n) = fact 3. simpl gives fact 3 = 3 * (2 * (1 * 1))? Let's just use lia?\
+          \ 3^2 needs pow which is nonlinear-ish. Use Nat.pow computation: replace (S 2 - 1) with 2 by\
+          \ lia, then compute: 3^2 = 9 by reflexivity? Actually `compute` works. Could do: assert (3 ^\
+          \ 2 = 9) by reflexivity; assert (fact 3 = 6) by reflexivity; lia.\n\nGeneral step for n >= 3:\
+          \ as planned.\n\nLet me write:\n\n```rocq\nintros n Hn.\ninduction n as [|n IH]; intros H.\n\
+          - lia.\n- destruct n as [|[|[|n]]].\n  + lia. + lia. + lia.  (* 3 <= 1, 3<=2 false; n=2 -> wait\
+          \ *)\n```\n\nHmm careful: destruct n in step goal: goal is 3 <= S n -> fact (S n) < S n ^ (S\
+          \ n - 1).\n- n=0: 3 <= 1 -> false. lia (goal is False -> _, i.e., implication with false hypothesis;\
+          \ lia after intro? Goal is 3 <= 1 -> ...; lia can prove implications? lia handles goals of form\
+          \ linear hypotheses -> linear conclusion; since 3 <= 1 is false, lia should close it). Actually\
+          \ to be safe: intro; lia.\n\nLet me write clean:\n\n```rocq\nintros n Hn.\ninduction n as [|n\
+          \ IH].\n- lia.\n- destruct n as [|[|[|n]]].\n  + lia.\n  + lia.\n  + lia.\n  + simpl. lia. \
+          \ (* n = 2, S n = 3: goal fact 3 < 3^(3-1) *)\n```\n\nWait after destruct n as [|[|[|n]]], the\
+          \ fourth case has n = 2 replaced: the variable in the goal is n with the third constructor consumed...\
+          \ destruct [|[|[|n]]] gives cases n=0, n=1, n=2 (where goal has S 2), and n = S (S (S n')) general.\
+          \ Hmm, actually destruct n as [|[|[|n]]] yields 4 goals: n=0; n=S 0; n=S(S 0); n=S(S(S n0)).\
+          \ In the third case the goal is about S (S (S 0)) = 3: fact 3 < 3^(3-1). simpl: 3 - 1 = 2, fact\
+          \ 3 = 3 * fact 2 = ... simpl fully computes: fact 3 = 6, 3^2 = 9. But `simpl` on `3 ^ 2` might\
+          \ reduce to 9? Nat.pow with S: 3^2 = 3 * 3^1 = 3 * (3 * 3^0) = 3*(3*1) = 9. Yes simpl computes.\
+          \ But careful: goal 3 <= S(S(S n0))? No wait: in third case goal: 3 <= 3 -> fact 3 < 3^2. simpl\
+          \ then lia: lia needs 3^2 — after simpl it's 9, fine.\n\nHmm but wait: IH in these cases: IH\
+          \ : 3 <= n -> fact n < n^(n-1). In case n=2 (third), IH about 2: fact 2 < 2^1, but we don't\
+          \ need it.\n\nFourth case (n = S(S(S m)), so actually original n = S n' where n' >= 3? No: fourth\
+          \ case n = S (S (S n0)), original goal about S n = S(S(S(S n0))), i.e., original n' = 4 + n0.\
+          \ IH: 3 <= S(S(S n0)) -> fact (S(S(S n0))) < S(S(S n0))^(S(S(S n0)) - 1). Hypothesis H: 3 <=\
+          \ S(S(S(S n0))). So we can apply IH: 3 <= S(S(S n0)) holds.\n\nGoal: fact (S(S(S(S n0)))) <\
+          \ S(S(S(S n0))) ^ (S(S(S(S n0))) - 1).\n\nLet me denote N = S(S(S(S n0))), and n = S(S(S n0))\
+          \ (pred of N). Goal: fact N < N^(N-1). N - 1 = n (compute: S(S(S(S n0))) - 1 = S(S(S n0)) =\
+          \ n by lia).\n\nfact N = N * fact n (definitional: fact (S n) = S n * fact n). N^(N-1) = N^n.\
+          \ Rewrite: replace (N - 1) with n by lia. Then fact (S n) = S n * fact n, and S n ^ n = S n\
+          \ * S n ^ (n-1).\n\nIH gives fact n < n^(n-1).\n\nPlan:\n- fact (S n) = S n * fact n (simpl).\n\
+          - S n * fact n < S n * n^(n-1) (mul_lt_mono_pos_l with p = S n, IH).\n- S n * n^(n-1) ≤ S n\
+          \ * (S n)^(n-1) (mul_le_mono_l with pow_le_mono_l n <= S n).\n- S n * (S n)^(n-1) = (S n)^n\
+          \ (pow_succ_r').\n- Goal: S n * fact n < (S n)^n.\n\nSo:\n\n```rocq\n+ (* fourth case: n = S(S(S\
+          \ n0)) *)\n  assert (Hle : 3 <= S (S (S n0))) by lia.\n  specialize (IH Hle).\n  replace (S\
+          \ (S (S (S n0))) - 1) with (S (S (S n0))) by lia.\n  change (fact (S (S (S (S n0))))) with (S\
+          \ (S (S (S n0))) * fact (S (S (S n0)))).\n  rewrite Nat.pow_succ_r'.\n  apply Nat.lt_trans with\
+          \ (S (S (S (S n0))) * (S (S (S n0))) ^ (S (S (S n0)) - 1)).\n  * apply Nat.mul_lt_mono_pos_l.\
+          \ lia. exact IH.\n  * rewrite Nat.mul_le_mono_l? \n```\n\nHmm let's restructure with the transitivity\
+          \ chain:\n\nGoal after change and rewrite: S(S(S(S n0))) * fact (S(S(S n0))) < S(S(S(S n0)))\
+          \ * (S(S(S(S n0)))) ^ (S(S(S n0))).\n\nWait pow_succ_r': a ^ S b = a * a ^ b. Here (S(S(S(S\
+          \ n0)))) ^ (S(S(S n0))) — that's exponent n = S(S(S n0)) which is S(S(S n0))... to apply pow_succ_r'\
+          \ need exponent of form S b: S(S(S n0)) = S (S (S n0)), b = S(S n0). So rewrite gives (S(S(S(S\
+          \ n0)))) * (S(S(S(S n0)))) ^ (S(S n0)).\n\nHmm, but I want (S n)^(n-1) * S n form. Let me set\
+          \ m := S(S(S n0)) (so m >= 3, N = S m). Actually let me rename: after destruct n as [|[|[|n]]],\
+          \ the fourth case's variable is n = S(S(S n0)). So N = S n, m = n. IH: fact n < n^(n-1).\n\n\
+          Goal: fact (S n) < S n ^ (S n - 1). First replace (S n - 1) with n by lia. Goal: fact (S n)\
+          \ < S n ^ n.\n\nchange fact (S n) with (S n * fact n). Goal: S n * fact n < S n ^ n.\n\nrewrite\
+          \ Nat.pow_succ_r'. Goal: S n * fact n < S n * S n ^ (n - 1).\n\nWait — pow_succ_r' : a ^ S b\
+          \ = a * a ^ b. Goal has S n ^ n; is n literally S (n-1) after the replace? No, the replace made\
+          \ S n - 1 into n. Hmm, but I replaced (S n - 1) with n in the goal: S n ^ (S n - 1) becomes\
+          \ S n ^ n. Then to rewrite pow_succ_r' I'd want exponent n expressed as S (n-1)... messy.\n\n\
+          Alternative: instead of replacing, note S n - 1 = n. Actually in miniF2F style, maybe better:\
+          \ keep the goal as S n ^ (S n - 1), and rewrite it as S n * S n ^ (S n - 1 - 1)? Hmm.\n\nAlternative\
+          \ approach: prove the auxiliary statement in a cleaner form by induction with explicit predecessor.\
+          \ Let's do:\n\nTheorem: forall n, 3 <= n -> fact n < n^(n-1).\nProof: intros n; destruct n as\
+          \ [|[|[|n]]]; try lia... then induction on the remaining. Hmm.\n\nCleaner: prove forall n, fact\
+          \ (S (S (S n))) < (S (S (S n))) ^ (S (S (S n)) - 1) by induction on n, then conclude. In this\
+          \ form, S(S(S n)) - 1 = S(S n) definitionally? S k - 1 = k by simpl (minus is defined by recursion\
+          \ on first arg: S k - 1 = k - 0 = k). Yes! S n - 1 reduces to n by simpl/cbn. Great, that avoids\
+          \ the lia replace.\n\nSo auxiliary: forall n, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)).\n\
+          \nInduction on n:\n- Base n=0: fact 3 < 3^2. simpl computes: fact 3 = 6, 3^2 = 9. `simpl. lia.`\
+          \ — after simpl, goal 6 < 9, lia works. Actually does simpl compute fact 3 fully? fact (S(S(S\
+          \ 0))) = S(S(S 0)) * fact (S(S 0)) = 3 * (2 * fact 1) = 3*(2*(1*fact 0)) = 3*(2*(1*1)) = 6.\
+          \ simpl should get to numbers. And (S(S(S 0)))^(S(S 0)) = 3 * (3 * (3 * 1))... pow 3 2: 3 *\
+          \ (3 * 1) = 9. simpl gives 9. Then lia.\n\n- Step n: IH: fact (S(S(S n))) < S(S(S n))^(S(S n)).\
+          \ Goal: fact (S(S(S(S n)))) < S(S(S(S n)))^(S(S(S n))).\n\nLet m = S(S(S n)) (call it \"m\"\
+          ), N = S m. Goal: fact (S m) < (S m)^(S(S n))... wait N^(N-1) = (S m)^(m) where m = S(S(S n)).\
+          \ N - 1 = S(S(S n)) = m. Goal: fact (S m) < (S m)^m.\n\nchange fact (S m) with (S m * fact m).\n\
+          rewrite Nat.pow_succ_r'? (S m)^m where m = S(S(S n)) is S of something: rewrite gives (S m)\
+          \ * (S m)^(S(S n)) = (S m) * (S m)^(m-1). Good since exponent m = S (S(S n)).\n\nGoal: S m *\
+          \ fact m < S m * S m ^ (S (S n)).\n\nHmm wait, IH is about m = S(S(S n)): fact m < m^(m-1) =\
+          \ m^(S(S n)). But goal needs S m^(S(S n)), i.e., (S m)^(m-1). So chain:\n\nS m * fact m < S\
+          \ m * m^(S(S n))   [mul_lt_mono_pos_l, IH]\nS m * m^(S(S n)) ≤ S m * (S m)^(S(S n))   [mul_le_mono_l\
+          \ + pow_le_mono_l m <= S m]\nAnd goal RHS is (S m)^m = S m * (S m)^(S(S n)) after pow_succ_r'.\
+          \ So after rewriting the goal's pow:\n\nGoal after change + rewrite pow_succ_r': S m * fact\
+          \ m < S m * (S m)^(S (S n)).\n\napply Nat.lt_le_trans with (S m * m ^ (S (S n))).\n- apply Nat.mul_lt_mono_pos_l;\
+          \ [lia | exact IH].\n- apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia... wait pow_le_mono_l\
+          \ : a <= b -> a^c <= b^c. Need m <= S m: apply with lia: `apply Nat.pow_le_mono_l. lia.` That\
+          \ leaves goal m^(S(S n)) <= (S m)^(S(S n)) after apply. Good.\n\nCareful: mul_le_mono_l : n\
+          \ <= m -> p * n <= p * m. Goal: S m * m^k <= S m * (S m)^k. apply Nat.mul_le_mono_l gives m^k\
+          \ <= (S m)^k. Then pow_le_mono_l. Good.\n\nNat.lt_le_trans exists? Check: Nat.lt_le_trans :\
+          \ n < m -> m <= p -> n < p. Should exist in Nat module. Yes, Nat.lt_le_trans exists.\n\nThen\
+          \ the main theorem: forall n, 3 <= n -> fact n < n^(n-1). Given n with 3 <= n, n = S k with\
+          \ k >= 2. Then k = S(S j) with j >= 0. Apply aux with j: fact (S(S(S j))) < ... and n = S(S(S\
+          \ j)). So:\n\n```rocq\nintros n Hn.\ndestruct n as [|[|[|n]]]; try lia.\napply aux_n. (* n matches\
+          \ *)\n```\n\nWait destruct n as [|[|[|n]]] gives 4 cases; cases 0,1,2 are impossible by lia;\
+          \ case 3 is n0 general: goal fact (S(S(S n0))) < S(S(S(S n0)))^(S(S(S(S n0))) - 1). Now (S(S(S(S\
+          \ n0)))) - 1: does simpl reduce to S(S(S n0))? S m - 1 reduces to m - 0 = m. Yes, simpl reduces.\
+          \ So `simpl.` turns goal into fact (S(S(S n0))) < (S(S(S(S n0))))^(S(S(S n0))). Then apply the\
+          \ auxiliary lemma with n0.\n\nBut wait, careful: in destruct, the fourth case variable n0: goal\
+          \ is about S(S(S(S n0))). The aux lemma: forall n, fact (S(S(S n))) < (S(S(S n)))^(S(S(S n))\
+          \ - 1). Apply matches n0. But after `simpl` in the goal, does the goal literally become the\
+          \ aux instance? The goal: fact (S (S (S (S n0)))) < S (S (S (S n0))) ^ (S (S (S (S n0))) - 1).\
+          \ simpl: subtraction S k - 1 → k. Result: fact (S(S(S(S n0)))) < S(S(S(S n0)))^(S(S(S n0))).\
+          \ And aux instance with n := n0: fact (S(S(S n0))) < S(S(S n0))^(S(S(S n0)) - 1). Not syntactically\
+          \ equal — RHS exponent differs: goal has S(S(S n0)) but aux has S(S(S n0)) - 1. Hmm.\n\nOptions:\
+          \ state aux without the minus: forall n, fact (S(S(S n))) < (S(S(S n)))^(S(S n)). Then apply\
+          \ aux after simpl. Then in the aux proof itself, the exponents are S(S n) = m - 1 where m =\
+          \ S(S(S n)). Good — no subtraction anywhere. And in main theorem, after simpl goal matches:\
+          \ exponent S(S n0). \n\nSo aux: forall n, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)).\n\n\
+          Proof of aux by induction on n:\n\nBase: simpl. lia. (check: fact 3 = 6, 3^2 = 9.)\n\nStep:\
+          \ fix names: IH : fact (S(S(S n))) < S(S(S n))^(S(S n)). Goal: fact (S(S(S(S n)))) < (S(S(S(S\
+          \ n))))^(S(S(S n))).\n\nLet m := S(S(S n)). Then goal: fact (S m) < (S m)^(S(S n)) and note\
+          \ (S m) = S(S(S(S n))). change fact (S m) with (S m * fact m): goal becomes S(S(S(S n))) * fact\
+          \ (S(S(S n))) < (S(S(S(S n))))^(S(S(S n))).\n\nrewrite Nat.pow_succ_r'. pow_succ_r' : a ^ S\
+          \ b = a * a ^ b. RHS exponent S(S(S n)) = S (S(S n)); rewrite gives (S(S(S(S n)))) * (S(S(S(S\
+          \ n))))^(S(S n)).\n\nGoal: S(S(S(S n))) * fact (S(S(S n))) < S(S(S(S n))) * (S(S(S(S n))))^(S(S\
+          \ n)).\n\napply Nat.lt_le_trans with (m := S(S(S(S n))) * (S(S(S n)))^(S(S n))).\n\nHmm, Nat.lt_le_trans\
+          \ signature: forall n m p, n < m -> m <= p -> n < p.\n\n- subgoal 1: S(S(S(S n))) * fact (S(S(S\
+          \ n))) < S(S(S(S n))) * (S(S(S n)))^(S(S n)).\n  apply Nat.mul_lt_mono_pos_l. It's an iff: n\
+          \ < m <-> p * n < p * m. Using `apply` on an iff: `apply Nat.mul_lt_mono_pos_l` — apply with\
+          \ iff might work via the projection? In Coq, apply on an iff goal works if the iff is applied...\
+          \ Actually `apply` can use iff in the sense: goal G, lemma H : A <-> B where B matches G — apply\
+          \ H works? No, apply expects the conclusion to match; with iff, Coq can apply the appropriate\
+          \ direction? Actually yes: since Coq 8.x, `apply` on an iff works — \"apply H\" where H : A\
+          \ <-> B and goal B will instantiate? I recall that `apply` does handle iff goals via `Coq.Init`\
+          \ ... Hmm, I think `apply` does not automatically; but many proofs use `apply Nat.mul_lt_mono_pos_l;\
+          \ lia` style... Actually Nat.mul_lt_mono_pos_l is stated as an iff in recent stdlib: `forall\
+          \ p n m : nat, 0 < p -> n < m <-> p * n < p * m`. To use: `apply Nat.mul_lt_mono_pos_l` — Coq's\
+          \ apply does support iff? I believe `apply` unfolds iff and can apply the → direction when the\
+          \ iff's RHS matches the goal? Actually there's special support: \"apply\" can use lemmas whose\
+          \ conclusion is an iff to prove either side? No — that's `apply` with `iff` works in recent\
+          \ Coq: yes, Coq 8.10+ apply handles iffs (it tries both projections). I'm fairly confident:\
+          \ the release notes of Coq 8.11? There's a feature: \"apply can now apply lemmas of the form\
+          \ A <-> B to prove A or B\"? Hmm, I recall `apply` supports rewriting-style iff since... Actually\
+          \ the known behavior: `Apply` of an iff: Coq's apply does work on iff statements, treating them\
+          \ via `iff` being a conjunction of implications? An iff is `and (A->B) (B->A)`, and apply on\
+          \ a conjunction doesn't work.\n\nSafer: use Nat.mul_lt_mono_pos_l via proj: `apply (proj2 (Nat.mul_lt_mono_pos_l\
+          \ (S(S(S(S n)))) _ _ H0))`? Hmm the iff orientation: statement `0 < p -> (n < m <-> p * n <\
+          \ p * m)`. To prove `p * n < p * m` from `n < m`: use proj2. So:\n\nassert (Hpos : 0 < S(S(S(S\
+          \ n)))) by lia.\napply (proj2 (Nat.mul_lt_mono_pos_l _ _ _ Hpos)). exact IH.\n\nHmm, arguments:\
+          \ Nat.mul_lt_mono_pos_l p n m : 0 < p -> n < m <-> p * n < p * m. proj2 of the iff applied:\
+          \ (n < m -> p*n < p*m). So `apply (proj2 (Nat.mul_lt_mono_pos_l _ _ _ Hpos)). exact IH.` — the\
+          \ underscores for p n m get resolved from Hpos? p is determined by Hpos's type; n and m from\
+          \ the goal when apply unifies p*n < p*m with goal. Should be fine. Alternatively there's Nat.mul_lt_mono_pos_l'\
+          \ or a non-iff version like `Nat.mul_lt_mono_l`? Let me check alternatives: `Nat.mul_lt_mono_pos_l`\
+          \ might not be iff in all versions. In older stdlib (Coq.Arith), there's `Nat.mul_lt_mono_pos_l\
+          \ : forall p n m, 0 < p -> n < m -> p * n < p * m` (implication). The version I checked just\
+          \ now via SearchRocq shows the iff version. Since this environment gave iff, use proj2 or `apply`.\
+          \ Actually with iff, `apply` does work in modern Coq: I now recall apply handles iff since Coq\
+          \ 8.x via \"apply ... in\" no... Let me just use proj2 to be safe. But note the exact version\
+          \ printed: \"Nat.mul_lt_mono_pos_l : forall p n m : nat, 0 < p -> n < m <-> p * n < p * m\"\
+          . proj2 needs the iff fully applied.\n\nAlternatively simpler: use `Nat.mul_le_mono_l` style\
+          \ with a strict trick? Or use `Nat.mul_lt_mono_pos_l` differently... Or restructure: prove `fact\
+          \ m < m^(m-1)` implies... Actually simplest: use lt_le_trans chain as planned, but for the first\
+          \ step use:\n\nrewrite (proj2 (Nat.mul_lt_mono_pos_l _ _ _ Hpos))? No.\n\nAlternative: avoid\
+          \ iff by using `Nat.mul_lt_mono_pos_l`'s sibling: search shows `Nat.mul_lt_mono_pos_r`? Let\
+          \ me instead just write:\n\nassert (H1 : fact (S(S(S n))) * ... ) hmm.\n\nAlternative approach\
+          \ avoiding iff: use Nat.mul_le_mono_l to get ≤ and derive strictness elsewhere? The strictness\
+          \ must come from IH fact m < m^(m-1). Chain: S m * fact m < S m * m^(m-1) needs strict mul.\
+          \ Use: \n\n`apply Nat.lt_le_trans with (m:=(S (S (S (S n)))) * (S (S (S n))) ^ (S (S n))).`\n\
+          \nActually simplest: `firstorder` or use `Nat.mul_lt_mono_pos_l` with `apply`... Let me just\
+          \ test whether `apply Nat.mul_lt_mono_pos_l` works on the iff — I can test in the REPL with\
+          \ a small snippet! SearchRocq can evaluate arbitrary commands. But the REPL — does it have the\
+          \ problem's context? The tool description says \"current problem's context\", so presumably\
+          \ the imports of the problem are loaded. I can test: `Goal forall p n m : nat, 0 < p -> n <\
+          \ m -> p * n < p * m. intros. apply Nat.mul_lt_mono_pos_l. assumption. Qed.`? Multi-command\
+          \ in one call might be fine.\n\nAlternatively use a definitely-implication lemma: `Nat.mul_lt_mono_l`?\
+          \ Hmm. Or use `Nat.nlt_0_r`... Simplest robust: use `Nat.mul_le_mono_l` + a positivity argument?\
+          \ We need strict. \n\nAnother approach: use lia-friendly formulation: nia! The whole chain could\
+          \ be handled by nia given the right asserts? The facts: fact (S m) = S m * fact m (definitional,\
+          \ simpl can rewrite), IH: fact m < m^(S(S n)). Goal: S m * fact m < (S m)^(S(S(S n))). These\
+          \ are nonlinear with pow; nia might treat pow as atom... (S m)^(S(S(S n))) vs m^(S(S n)) — nia\
+          \ can't relate. So no.\n\nBetter: provide the equality (S m)^(S(S(S n))) = S m * (S m)^(S(S\
+          \ n)) via pow_succ_r' rewrite, and inequality m^(S(S n)) <= (S m)^(S(S n)) via pow_le_mono_l,\
+          \ then goal reduces to S m * fact m < S m * (S m)^(S(S n)) given fact m < m^(S(S n)). At that\
+          \ point everything is: goal S m * fact m < S m * (S m)^k, IH: fact m < m^k, Hle: m^k <= (S m)^k.\
+          \ Then: nia with these? nia handles multiplication of atoms: from fact m < m^k and m^k <= (S\
+          \ m)^k, conclude fact m < (S m)^k, then multiply by positive S m — nia might do it: it's monotonicity\
+          \ of multiplication, nonlinear. nia could plausibly close: S m * A < S m * C from A < B <= C\
+          \ and S m > 0. nia (via micromega) does handle such products of variables? nia is a nonlinear\
+          \ preprocessing + lia; it can often prove such things. Let me structure to give nia the best\
+          \ chance:\n\n```\nassert (Hpos : 0 < S (S (S (S n)))) by lia.\nrewrite Nat.pow_succ_r'.\nchange\
+          \ (fact (S (S (S (S n))))) with (S (S (S (S n))) * fact (S (S (S n)))).\napply Nat.lt_le_trans\
+          \ with (m := S (S (S (S n))) * (S (S (S n))) ^ (S (S n))).\n- apply Nat.mul_lt_mono_pos_l ...\
+          \ \n```\n\nHmm. Honestly maybe simplest to test in REPL. Let me run a test script:\n\n```\n\
+          Goal forall n : nat, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)) -> fact (S (S (S (S n))))\
+          \ < (S (S (S (S n)))) ^ (S (S (S n))).\n```\n\nWait, IH is exactly that. Let me test the whole\
+          \ aux step in the REPL as a standalone lemma to verify tactic viability. But the REPL may only\
+          \ have `Require Import Arith` context? The problem imports Coq.Arith.Arith. The tool's \"current\
+          \ problem context\" presumably matches. Let me just test with a single command containing the\
+          \ full proof attempt:\n\nCommand:\n\"Goal forall n : nat, fact (S (S (S n))) < (S (S (S n)))\
+          \ ^ (S (S n)) -> fact (S (S (S (S n)))) < (S (S (S (S n)))) ^ (S (S (S n))).\"\n\nThen a second\
+          \ call with the tactics. Actually I can send one command with the entire proof as a single sentence?\
+          \ The tool takes a full Rocq command terminated with a period. I can do:\n\n`Goal ... . intros\
+          \ n IH. ... Qed.` — multiple sentences in one command string? Probably fine; it's fed to the\
+          \ REPL. Let me try.\n\nTest script:\n\n```\nintros n IH.\nchange (fact (S (S (S (S n))))) with\
+          \ (S (S (S (S n))) * fact (S (S (S n)))).\nrewrite Nat.pow_succ_r'.\napply Nat.lt_le_trans with\
+          \ (S (S (S (S n))) * (S (S (S n))) ^ (S (S n)))).\n```\n\ntypo. Fix:\n\n```\napply Nat.lt_le_trans\
+          \ with (m := S (S (S (S n))) * (S (S (S n))) ^ (S (S n))).\n- apply Nat.mul_lt_mono_pos_l; lia...\
+          \ \n```\n\nHmm with iff: `apply Nat.mul_lt_mono_pos_l` — let me just test whether that works.\
+          \ If not, use proj2.\n\nActually, alternate strict-mul lemma: `Nat.mul_lt_mono_pos_l` iff version;\
+          \ also `Nat.mul_lt_mono_l`? In Coq stdlib (Nat module, Numbers/NatInt), there's `Nat.mul_lt_mono_l\
+          \ : 0 <= p -> (n < m <-> p * n < p * m)`? Not sure. There's `Nat.nmul_lt_mono_pos_l`? Let me\
+          \ just search and test.\n\nAlso for the base case: simpl then lia — verify simpl computes fact\
+          \ 3 and 3^2.\n\nAlso check Nat.lt_le_trans exists.\n\nLet me do a combined REPL test. One call:\n\
+          \ncommand: `Check Nat.lt_le_trans.` and another for the goal test. Multiple calls in one block\
+          \ allowed (independent). Let me batch:\n\n1. Check Nat.lt_le_trans.\n2. Full aux test script.\n\
+          \nFor the full test, write:\n\n```\nGoal forall n : nat, fact (S (S (S n))) < (S (S (S n)))\
+          \ ^ (S (S n)) -> fact (S (S (S (S n)))) < (S (S (S (S n)))) ^ (S (S (S n))).\n```\n\nthen tactics\
+          \ in same string:\n\n\"intros n IH. change (fact (S (S (S (S n))))) with (S (S (S (S n))) *\
+          \ fact (S (S (S n)))). rewrite Nat.pow_succ_r'. apply Nat.lt_le_trans with (m := S (S (S (S\
+          \ n))) * (S (S (S n))) ^ (S (S n))). apply Nat.mul_lt_mono_pos_l. lia. exact IH. apply Nat.mul_le_mono_l.\
+          \ apply Nat.pow_le_mono_l. lia. Qed.\"\n\nNote: `apply Nat.mul_lt_mono_pos_l.` on iff goal —\
+          \ if apply fails, error will show. If apply works, remaining goals: 0 < p and n < m? Wait the\
+          \ iff: 0 < p -> (n<m <-> p*n<p*m). Goal p*n < p*m. apply unfolds? If apply handles iff it produces\
+          \ goals `0 < p` and `n < m`. Then `lia. exact IH.` Hmm order: goals would be 0 < S(...) and\
+          \ fact... < m^... Actually n<m is IH's LHS: fact (S(S(S n))) < (S(S(S n)))^(S(S n)) which is\
+          \ exactly IH. So `exact IH` after `lia`? But after apply, two goals; tactics apply sequentially\
+          \ to first goal: lia closes goal 1, then exact IH closes goal 2. Good.\n\nIf apply on iff fails,\
+          \ fallback: `apply (proj2 (Nat.mul_lt_mono_pos_l _ _ _ Hpos)). exact IH.` with Hpos asserted.\n\
+          \nAlso note: `change (fact (S (S (S (S n))))) with (S (S (S (S n))) * fact (S (S (S n))))` —\
+          \ fact (S k) = S k * fact k definitional, change should work. Actually `simpl fact` might also\
+          \ work but could over-simplify. change is precise.\n\nAlso pow_succ_r' : a ^ S b = a * a ^ b.\
+          \ Goal RHS: (S(S(S(S n)))) ^ (S(S(S n))). rewrite Nat.pow_succ_r' — will it match? The exponent\
+          \ S(S(S n)) is syntactically S (S (S n)) = S (S (S n)), pattern a ^ S b unifies with b = S(S\
+          \ n). But there might be other matches: IH has (S(S(S n)))^(S(S n)) = exponent S(S n) = S (S\
+          \ n), also a match! rewrite rewrites the first occurrence or all occurrences? `rewrite` rewrites\
+          \ all occurrences of the *first matched instance's* pattern instantiation? Actually rewrite\
+          \ finds the first match and rewrites all occurrences of that same instantiation. First match\
+          \ in goal term traversal order — goal is fact (...) < (...)^(...). The RHS pow appears... the\
+          \ LHS after change: S(S(S(S n))) * fact (S(S(S n))) — no pow there. So first pow is the RHS.\
+          \ Its instantiation: a = S(S(S(S n))), b = S(S n). All occurrences of that exact term: only\
+          \ one. Good.\n\nBut careful: is `rewrite Nat.pow_succ_r'` going to pick LHS occurrence in the\
+          \ goal... after change, goal: S(S(S(S n))) * fact (S(S(S n))) < (S(S(S(S n)))) ^ (S(S(S n))).\
+          \ Only one pow. Fine.\n\nAlternatively, to be safer, use `rewrite (Nat.pow_succ_r' (S (S (S\
+          \ (S n)))) (S (S n))).` explicit. Let me include explicit arguments to be safe. Hmm, pow_succ_r'\
+          \ : forall a b, a ^ S b = a * a ^ b. Explicit: Nat.pow_succ_r' (S (S (S (S n)))) (S (S n)).\
+          \ Good.\n\nLet me also double check `Nat.pow_le_mono_l` argument order: forall a b c, a <= b\
+          \ -> a ^ c <= b ^ c. Goal after mul_le_mono_l: (S(S(S n)))^(S(S n)) <= (S(S(S(S n))))^(S(S n)).\
+          \ apply Nat.pow_le_mono_l yields goal S(S(S n)) <= S(S(S(S n))). lia. Good.\n\nNow base case\
+          \ of aux: `simpl. lia.`? Goal: fact (S(S(S 0))) < (S(S(S 0)))^(S(S 0)). simpl: 6 < 9. lia closes.\
+          \ But careful: simpl might produce `S (S (S (S (S (S 0))))) < S (S ... )` — numerals fine for\
+          \ lia.\n\nHmm wait, actually in my final proof, should I do induction with a separate aux lemma\
+          \ asserted inside? The final submission is a single tactic body for the main theorem. I'll structure:\n\
+          \n```rocq\nintros n Hn.\nassert (Haux : forall k : nat, fact (S (S (S k))) < (S (S (S k))) ^\
+          \ (S (S k))).\n{ intros k. induction k as [|k IHk].\n  - simpl. lia.\n  - change (fact (S (S\
+          \ (S (S k))))) with (S (S (S (S k))) * fact (S (S (S k)))).\n    rewrite (Nat.pow_succ_r' (S\
+          \ (S (S (S k)))) (S (S k))).\n    apply Nat.lt_le_trans with (m := S (S (S (S k))) * (S (S (S\
+          \ k))) ^ (S (S k))).\n    + apply Nat.mul_lt_mono_pos_l. lia. exact IHk.\n    + apply Nat.mul_le_mono_l.\
+          \ apply Nat.pow_le_mono_l. lia. }\ndestruct n as [|[|[|k]]]; try lia.\nsimpl. apply Haux.\n\
+          ```\n\nWait the last: goal after destruct case 4: fact (S(S(S(S k)))) < S(S(S(S k))) ^ (S(S(S(S\
+          \ k))) - 1). simpl: S m - 1 → m: (S(S(S(S k)))) - 1 reduces to S(S(S k)) - 0 = S(S(S k)). simpl\
+          \ should reduce that. Goal: fact (S(S(S(S k)))) < S(S(S(S k)))^(S(S(S k))). apply Haux — Haux\
+          \ k : fact (S(S(S k))) < (S(S(S k)))^(S(S k)). Not matching! Goal is about S(S(S(S k))) with\
+          \ exponent S(S(S k)). Haux with k' := S k: fact (S(S(S(S k)))) < (S(S(S(S k))))^(S(S(S k))).\
+          \ Yes! apply (Haux (S k)). So: `simpl. apply (Haux (S k)).` But wait, will `apply Haux` unify\
+          \ with k := S k automatically? apply unifies the conclusion with the goal; conclusion fact (S(S(S\
+          \ ?k))) < (S(S(S ?k)))^(S(S ?k)) vs goal fact (S(S(S(S k)))) < (S(S(S(S k))))^(S(S(S k))) —\
+          \ unifier sets ?k := S k. Yes, `apply Haux.` works.\n\nBut hmm: after destruct, `try lia` on\
+          \ first three goals: goal 1: 3 <= 0 -> ... wait, we already did `intros n Hn` so Hn : 3 <= n.\
+          \ After destruct n, Hn becomes about the destructed... destruct n will substitute in Hn too.\
+          \ Goals: case 0: Hn : 3 <= 0, goal fact 0 < 0^(0-1). lia: Hn is false hypothesis, lia proves\
+          \ anything linear... goal has pow 0^(0-1): 0 - 1 = 0, 0^0 = 1, fact 0 = 1: goal 1 < 1, with\
+          \ Hn : 3 <= 0 contradiction. lia treats pow as atom but Hn false gives contradiction — lia should\
+          \ close since hypothesis 3 <= 0 is contradictory. Case 1: Hn : 3 <= 1, similar. Case 2: Hn :\
+          \ 3 <= 2, similar. Good — `try lia` closes these via contradiction. Actually all three goals\
+          \ close by lia due to contradictory Hn. \n\nThen the fourth case: Hn : 3 <= S(S(S k)) (unused),\
+          \ goal as above. `simpl. apply Haux.` Hmm but `simpl` — does it reduce `S(S(S(S k))) - 1`? Subtraction:\
+          \ S m - 1: Nat.sub is defined as: sub (S m) (S n) = sub m n; sub m 0 = m. So S(S(S(S k))) -\
+          \ 1 = S(S(S(S k))) - S 0 → sub (S(S(S k))) 0 → S(S(S k)). simpl reduces fully. But simpl might\
+          \ also try to unfold pow: (S(S(S(S k))))^(S(S(S k))) — pow with exponent S(S(S k)) will get\
+          \ unfolded partially: pow a (S n) = a * pow a n, so simpl gives S(S(S(S k))) * (S(S(S(S k))))\
+          \ * (S(S(S(S k)))) * 1... it will expand into a product of three copies! That would break `apply\
+          \ Haux` since the form differs. Hmm, simpl on pow: Nat.pow n m = match m with 0 => 1 | S m =>\
+          \ n * pow n m. simpl with exponent S(S(S k)) yields (S(S(S(S k)))) * ((S(S(S(S k)))) * ((S(S(S(S\
+          \ k)))) * 1)). Then apply Haux fails.\n\nOptions: instead of simpl, use `replace (S (S (S (S\
+          \ k))) - 1) with (S (S (S k))) by lia.` — lia proves S(S(S(S k))) - 1 = S(S(S k)). Then goal:\
+          \ fact (S(S(S(S k)))) < S(S(S(S k)))^(S(S(S k))). apply Haux. \n\nBut careful: after destruct,\
+          \ variable name: destruct n as [|[|[|k]]] gives fourth case variable k. Goal: fact (S (S (S\
+          \ (S k)))) < S (S (S (S k))) ^ (S (S (S (S k))) - 1). replace ... by lia. Then apply Haux.\n\
+          \nAlso in Haux statement, do I even need the destruct/replace? Alternative: state Haux as: forall\
+          \ n, 3 <= n -> fact n < n^(n-1) and prove by ... no, the induction is cleaner on the shifted\
+          \ form.\n\nAlternatively restructure to avoid destruct: from Hn : 3 <= n, destruct n as [|[|[|k]]]\
+          \ in Hn... it's fine.\n\nAlso base case of Haux induction: `simpl. lia.` — goal fact (S(S(S\
+          \ 0))) < (S(S(S 0)))^(S(S 0)). simpl expands both fully to numerals: fact 3 = 6? fact (S(S(S\
+          \ 0))): fact (S k) = S k * fact k. simpl: S(S(S 0)) * fact(S(S 0)) → 3 * (2 * (1 * 1)) → 6 as\
+          \ S(S(S(S(S(S 0))))). pow: 3 * (3 * 1) = 9. lia closes. Good.\n\nWait — one concern with `induction\
+          \ k` inside the assert: the assert statement is `forall k : nat, fact (S(S(S k))) < ...`. I\
+          \ wrote `intros k. induction k as [|k IHk].` Fine.\n\nConcern: `apply Nat.mul_lt_mono_pos_l`\
+          \ on iff. Let me test in REPL. Also test whole script. Let me run the REPL test with the full\
+          \ proof as one command. But the REPL may not have fact/pow imported... The tool presumably loads\
+          \ the problem context (imports Arith, and the Theorem statement exists). fact and pow: fact\
+          \ is in Coq.Arith.Fact? Arith exports... `fact` is defined in Coq.Arith.Factorial? Hmm — actually\
+          \ in miniF2F rocq, `fact` comes from Coq.Arith.Factorial or from Coq.Reals? The problem says\
+          \ Require Import Arith. In Coq stdlib, fact is in Coq.Arith.Factorial (module Arith includes\
+          \ Factorial? Coq.Arith.Arith requires Arith_base, Factorial? I think Arith exports Factorial\
+          \ since 8.13? Let me check via SearchRocq: `Check fact.`)\n\nLet me batch tests:\n1. Check fact.\
+          \ (verify available)\n2. Full test script.\n\nActually let me do the full script test including\
+          \ Check fact first — they're independent, batch them."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3804
+        output_tokens: 10017
+        cached_input_tokens: 3591
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 3804
+      input_tokens_details:
+        cached_tokens: 3591
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 10017
+      output_tokens_details:
+        reasoning_tokens: 9787
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 13821
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: Check fact.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            fact
+                 : nat -> nat
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              command: 'Goal forall n : nat, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)) -> fact (S (S (S (S n))))
+                < (S (S (S (S n)))) ^ (S (S (S n))). intros n IH. change (fact (S (S (S (S n))))) with (S (S (S (S
+                n))) * fact (S (S (S n)))). rewrite (Nat.pow_succ_r'' (S (S (S (S n)))) (S (S n))). apply Nat.lt_le_trans
+                with (m := S (S (S (S n))) * (S (S (S n))) ^ (S (S n))). apply Nat.mul_lt_mono_pos_l. lia. exact IH.
+                apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. Qed.'
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          Unnamed_thm is defined
+          ...
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_nfactltnexpnm1ngt3 :
+              forall (n : nat),
+                3 <= n ->
+                fact n < n^(n - 1).
+            ```
+
+            ## Informal statement
+
+            Show that for any integer $n \geq 3$, we have $n! < n^{n-1}$.
+
+            ## Informal proof sketch
+
+            The term $n (n-1) \dots (n-(n-3))$ is composed of $n-2$ terms smaller or equal to
+               $n$, so $n (n-1) \dots (n-(n-3)) \leq n^{n-2}$. Since $n \geq 3 > 2 \times 1$, we
+               have:
+               $$n! = \left( n (n-1) \dots (n-(n-3)) \right) \times (2 \cdot 1) > n^{n-2} \times n =
+               n^{n-1}$$
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: I'll verify the exact names and signatures of the arithmetic lemmas I plan to use
+              before writing the proof.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Check Nat.pow_le_mono_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.mul_lt_mono_pos_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.mul_le_mono_l.
+              - name: SearchRocq
+                args:
+                  command: Check Nat.pow_succ_r'.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.pow_le_mono_l.
+          result: |-
+            Nat.pow_le_mono_l
+                 : forall a b c : nat, a <= b -> a ^ c <= b ^ c
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.mul_lt_mono_pos_l.
+          result: |-
+            Nat.mul_lt_mono_pos_l
+                 : forall p n m : nat, 0 < p -> n < m <-> p * n < p * m
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.mul_le_mono_l.
+          result: |-
+            Nat.mul_le_mono_l
+                 : forall n m p : nat, n <= m -> p * n <= p * m
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Nat.pow_succ_r'.
+          result: |-
+            Nat.pow_succ_r'
+                 : forall a b : nat, a ^ S b = a * a ^ b
+        - role: assistant
+          answer:
+            mode: null
+            content: I'll test my planned proof structure in the REPL first.
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Check fact.
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall n : nat, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)) -> fact
+                    (S (S (S (S n)))) < (S (S (S (S n)))) ^ (S (S (S n))). intros n IH. change (fact (S
+                    (S (S (S n))))) with (S (S (S (S n))) * fact (S (S (S n)))). rewrite (Nat.pow_succ_r''
+                    (S (S (S (S n)))) (S (S n))). apply Nat.lt_le_trans with (m := S (S (S (S n))) * (S
+                    (S (S n))) ^ (S (S n))). apply Nat.mul_lt_mono_pos_l. lia. exact IH. apply Nat.mul_le_mono_l.
+                    apply Nat.pow_le_mono_l. lia. Qed.'
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check fact.
+          result: |-
+            fact
+                 : nat -> nat
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall n : nat, fact (S (S (S n))) < (S (S (S n))) ^ (S (S n)) -> fact (S
+                (S (S (S n)))) < (S (S (S (S n)))) ^ (S (S (S n))). intros n IH. change (fact (S (S (S
+                (S n))))) with (S (S (S (S n))) * fact (S (S (S n)))). rewrite (Nat.pow_succ_r'' (S (S
+                (S (S n)))) (S (S n))). apply Nat.lt_le_trans with (m := S (S (S (S n))) * (S (S (S n)))
+                ^ (S (S n))). apply Nat.mul_lt_mono_pos_l. lia. exact IH. apply Nat.mul_le_mono_l. apply
+                Nat.pow_le_mono_l. lia. Qed.'
+          result: Unnamed_thm is defined
+      options:
+        model: kit.glm-5.3-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          The tested step lemma (from my earlier REPL check) works: `fact (S(S(S n))) < S(S(S n))^(S(S n))` implies the same shape shifted by one, via `fact (S k) = S k * fact k`, `Nat.pow_succ_r'`, and monotonicity. I'll package that as an induction over the shifted statement (avoiding the `n - 1` exponent entirely inside the induction), then handle the original goal's `n - 1` by `reflexivity` after case-splitting `n ≥ 3`.
+
+          ```rocq
+          intros n Hn.
+          assert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).
+          { intro m. induction m as [|m IH].
+            - simpl. lia.
+            - change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).
+              rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).
+              apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).
+              + apply Nat.mul_lt_mono_pos_l; [lia | exact IH].
+              + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }
+          destruct n as [|[|[|m]]]; try lia.
+          replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.
+          apply Haux.
+          ```
+        tool_calls: []
+        reasoning_content: "The goal-structure test passed. Now the full theorem: induction with `n` starting\
+          \ from 3. Standard approach: prove `forall n, fact n < n ^ (n - 1) -> fact (n+1) < (n+1) ^ n`\
+          \ for n ≥ 3, then induct from 3.\n\nLet me write the full proof. Strategy: prove lemma `forall\
+          \ n, 3 <= n -> fact n < n ^ (n-1) -> fact (S n) < S n ^ S n - 1`... but S n - 1 = n. So step:\
+          \ from fact n < n^(n-1) with n ≥ 3, get fact (S n) < (S n)^(S n - 1) = (S n)^n. Since n ≥ 1,\
+          \ S n - 1 = n.\n\nStep proof: fact (S n) = S n * fact n < S n * n^(n-1). Need S n * n^(n-1)\
+          \ < (S n)^n = S n * (S n)^(n-1). Since n^(n-1) ≤ (S n)^(n-1), and fact n < n^(n-1) strict...\
+          \ Actually S n * fact n < S n * n^(n-1) ≤ S n * (S n)^(n-1) = (S n)^n. Wait, need n ≥ 1 for\
+          \ (S n)^n = S n * (S n)^(n-1): that's Nat.pow_succ_r' backwards — (S n)^n with n = S (n-1) requires\
+          \ n ≥ 1. Hmm, (S n)^n: to write as (S n) * (S n)^(n-1), use pow_succ_r' on (S n)^(S (n-1)) where\
+          \ n = S (n-1) needs n ≥ 1. So rewrite (S n) with... Actually simpler: replace n with S (n-1)\
+          \ requires n ≥ 1, which holds. Or: in the induction going from n to S n, induct with S n form.\n\
+          \nAlternative cleaner: strong induction on n with statement fact n < n^(n-1) for n ≥ 3. Step:\
+          \ fact (S n) = S n * fact n. Goal: S n * fact n < S n ^ (S n - 1). S n - 1 = n since n ≥ 0 (S\
+          \ n - 1 = n always by lia/Nat.sub_succ). Actually S n - 1 = n automatically by simpl? S n -\
+          \ 1 = n - 0 = n. Yes, `simpl` or `Nat.sub_succ`, `Nat.sub_0_r`.\n\nSo goal: S n * fact n < S\
+          \ n ^ n. Rewrite S n ^ n: hmm, n = S (n-1) only if n ≥ 1. In induction from 3, n ≥ 3 so fine.\n\
+          \nPlan:\n```rocq\nintros n Hn.\ninduction n as [|n IH].\n- lia.  (* 3 <= 0 *)\n- destruct (le_lt_dec\
+          \ 3 n) as [H3|Hlt].\n  + (* step: IH not directly usable if n was base... *)\n```\nHmm, standard\
+          \ induction gives IH only when n ≥ 3 was proven for the previous. Wait: induction on n with\
+          \ hypothesis 3 <= n: base n=0 contradiction. Step: goal 3 <= S n -> fact (S n) < S n ^ (S n\
+          \ - 1), IH: 3 <= n -> fact n < n^(n-1). For the step, we need 3 <= S n. If S n = 3, i.e., n\
+          \ = 2, IH unusable, handle directly: fact 3 = 6 < 3^2 = 9. If n ≥ 3, use IH.\n\nSo:\n\n```rocq\n\
+          intros n Hn.\ninduction n as [|n IH].\n- lia.\n- destruct n as [|[|[|n]]].\n  + lia. (* S n\
+          \ = 0? n=... wait *)\n```\nHmm, destruct n: cases n=0,1,2,≥3. If n=0: goal 3 <= 1, lia. n=1:\
+          \ goal 3 <= 2, lia. n=2: goal fact 3 < 3^2, i.e., 6 < 9; compute: `simpl. lia.`? fact 3 = 6,\
+          \ 3^2 = 9. `simpl` may compute fact 3? fact is defined via Nat.rec? fact (S n) = S n * fact\
+          \ n. simpl gives 6 < 9? 3^2 might simplify to 9 with simpl too. Or `compute. lia.` Hmm, lia\
+          \ might not handle fact 3 — but `simpl` should reduce it to 6 and 3^2 to 9. Then lia closes.\
+          \ Actually let me be careful: goal is fact 3 < 3 ^ 2. simpl: fact 3 = 3 * fact 2 = 3 * (2 *\
+          \ fact 1) = 3 * (2 * 1) = 6. 3^2 = 9. So simpl should give 6 < 9. lia then works.\n\nn ≥ 3 case:\
+          \ Hn : 3 <= S (S (S n)), IH : 3 <= n -> fact n < n ^ (n - 1). Apply IH; need 3 <= n, from Hn\
+          \ lia. Get IHh : fact n < n ^ (n - 1).\n\nGoal: fact (S (S (S (S n)))) < (S (S (S (S n)))) ^\
+          \ (S (S (S n)) - 1). Note the exponent: S n' - 1 where... wait the theorem's exponent is (n\
+          \ - 1) with the theorem's n = S(S(S(S n))). S(S(S(S n))) - 1 = S(S(S n)) by simpl? S m - 1:\
+          \ Nat.sub (S m) 1 = m - 0 = m. simpl should reduce: S(S(S(S n))) - 1 → S(S(S n)) - 0 → S(S(S\
+          \ n)). Yes, simpl computes since it's S _ - S _ → _ - 0.\n\nSo goal: fact (S (S (S (S n))))\
+          \ < S(S(S(S n))) ^ S(S(S n)).\n\nNow the step lemma I tested: for m := S(S(S(S n))) ≥ 4, with\
+          \ IH about n'' where... wait, my tested lemma was: fact (S(S(S n))) < S(S(S n))^(S(S n)) → fact\
+          \ (S(S(S(S n)))) < S(S(S(S n)))^(S(S(S n))). That's exactly the step from n+3 to n+4. But my\
+          \ IH here is about n (the inner variable, after destructing), i.e., fact n < n^(n-1) with n\
+          \ ≥ 3 — but n here is the destructed variable, so the theorem variable is S(S(S(S n))) and IH\
+          \ is about S(S(S n))? No wait.\n\nLet me restructure. After `induction n as [|n IH]` with `intros\
+          \ n Hn` first: IH : 3 <= n -> fact n < n ^ (n - 1). Then destruct n as [|[|[|n]]] would rename\
+          \ the induction variable's structure... but IH mentions n; destruct will substitute. After destruct,\
+          \ in the last branch IH : 3 <= S(S(S n)) -> fact (S(S(S n))) < S(S(S n))^(S(S(S n) - 1)). Hmm,\
+          \ actually destruct n substitutes n := S(S(S n0)) everywhere. So IH : 3 <= S(S(S n0)) -> fact\
+          \ (S(S(S n0))) < S(S(S n0)) ^ (S(S(S n0)) - 1). And S(S(S n0)) - 1 simpl-reduces to S(S n0).\n\
+          \nSo IH (after specialize with 3 <= S(S(S n0)) which follows from Hn : 3 <= S(S(S(S n0)))):\
+          \ fact (S(S(S n0))) < S(S(S n0)) ^ (S(S n0)).\n\nMy tested lemma applies with n := n0: it needs\
+          \ hypothesis fact (S(S(S n0))) < S(S(S n0))^(S(S n0)) — exactly IH. Goal is fact (S(S(S(S n0))))\
+          \ < S(S(S(S n0)))^(S(S(S n0))). \n\nBut wait — the goal exponent: S(S(S(S n0))) - 1. Does it\
+          \ display as S(S(S n0))? After simpl it does. Let me include `simpl` early. But careful: simpl\
+          \ on the goal `fact (S (S (S (S n)))) < ... ^ (S(S(S(S n))) - 1)` — will simpl unfold fact?\
+          \ fact (S(...)) with concrete S constructors: simpl should unfold fact since it's a fixpoint\
+          \ on S. It'd give S(S(S(S n))) * fact (S(S(S n))) maybe partially. That's fine — my tested lemma's\
+          \ proof used `change` with explicit terms. Let me write the proof to be robust:\n\n```rocq\n\
+          intros n Hn.\ninduction n as [|n IH].\n- lia.\n- destruct n as [|[|[|n]]].\n  + lia.\n  + lia.\n\
+          \  + simpl. lia.\n  + specialize (IH ltac:(lia)).  -- hmm, avoid ltac: maybe.\n```\n\nBetter\
+          \ to avoid inline ltac. Use assert:\n\n```rocq\nintros n Hn.\ninduction n as [|n IH].\n- lia.\n\
+          - destruct n as [|[|[|n]]].\n  + lia.\n  + lia.\n  + simpl. lia.\n  + assert (H3 : 3 <= S (S\
+          \ (S n))) by lia.\n    specialize (IH H3).\n    rewrite (Nat.pow_succ_r' (S (S (S (S n)))) (S\
+          \ (S n))).\n    change (fact (S (S (S (S n))))) with (S (S (S (S n))) * fact (S (S (S n))))).\n\
+          \    ...\n```\n\nWait — but does `simpl` need to reduce the exponent S(S(S(S n))) - 1 to S(S(S\
+          \ n)) before `rewrite (Nat.pow_succ_r' ... (S (S n)))`? Nat.pow_succ_r' : a ^ S b = a * a ^\
+          \ b. The goal exponent after simpl: S(S(S n)) = S (S (S n)) which matches a ^ S b with b = S\
+          \ (S n)? S(S(S n)) = S (S (S n)), so b = S (S n). Yes: a ^ S (S (S n))... wait a^S b where S\
+          \ b = S(S(S n)) means b = S(S n)? S b = S (S (S n)) → b = S (S n)? S (S(S n)) = S(S(S n)). Yes\
+          \ b = S (S n)... hold on: S b = S (S (S n)) means b = S (S n). Yes.\n\nBut in my tested lemma\
+          \ I did `rewrite (Nat.pow_succ_r' (S (S (S (S n)))) (S (S n)))` and it worked with goal ...\
+          \ ^ (S (S (S n))). Good — but in my tested lemma, the goal had exponent S(S(S n)) directly (no\
+          \ minus). Here after simpl, exponent is S(S(S n)) — but does simpl actually reduce `S (S (S\
+          \ (S n))) - 1`? Nat.sub (S k) (S 0) = Nat.sub k 0 = k. Yes, simpl handles this: S(S(S(S n)))\
+          \ - 1 → S(S(S n)) - 0 → S(S(S n)). Good.\n\nAlso the goal fact (S(S(S(S n)))): simpl will unfold\
+          \ fact (S ...) → S(S(S(S n))) * fact (S(S(S n))). Then `change` with the same term — the change\
+          \ might fail if simpl unfolded differently. Actually after simpl, the fact part is already S(S(S(S\
+          \ n))) * fact (S(S(S n)))? fact unfolds: fact (S m) = m * fact m. So simpl gives S(S(S(S n)))\
+          \ * fact (S(S(S n))). Then my `change` would be redundant but harmless (same term). Hmm, but\
+          \ actually simpl might unfold further: fact (S(S(S n))) also starts with S, so simpl might unfold\
+          \ it too, down to fact n or fully? fact is a fixpoint: simpl unfolds when the recursive argument\
+          \ is a constructor application. fact (S(S(S(S n)))): arg is S(...) → unfold to S(S(S(S n)))\
+          \ * fact (S(S(S n))). Then fact (S(S(S n))) again has constructor arg → unfolds further. So\
+          \ simpl fully unfolds down to constants * fact n? It would unfold until fact's arg is a variable:\
+          \ fact n. So we get S(S(S(S n))) * S(S(S n)) * S(S n) * S n * fact n. That's fine too — my tested\
+          \ lemma used `change` which requires the goal to contain the exact term. If simpl already changed\
+          \ it, `change (fact (S(S(S(S n))))) with (...)` would fail since fact (S...) no longer appears.\n\
+          \nSafer: don't simpl the whole goal; instead handle the exponent separately. Replace `S (S (S\
+          \ (S n))) - 1` with `S (S (S n))` by lia? replace needs a proof: `replace (S (S (S (S n))) -\
+          \ 1) with (S (S (S n))) by (simpl; lia)`? Hmm, S(S(S(S n))) - 1 = S(S(S n)) is provable by `reflexivity`?\
+          \ Nat.sub (S m) 1: Nat.sub is defined as: sub n m = match n, m with S k, S l => sub k l | _,\
+          \ _ => n. So S(S(S(S n))) - 1 = S(S(S n)) - 0 = S(S(S n)). And by pattern: (S m) - 0 = ... match\
+          \ with m: sub (S (S (S n))) 0 = S(S(S n)) since second arg is 0. reflexivity should work: `reflexivity`\
+          \ on S(S(S(S n))) - 1 = S(S(S n))? The subtraction computes: yes, both sides reduce to S(S(S\
+          \ n)). So `replace ... by reflexivity` or just `simpl` targeted... Actually simplest: use `Nat.sub_1_r`?\
+          \ There's lemma `Nat.sub_1_r : n - 1 = Nat.pred n`. Then S(S(S(S n))) - 1 = pred (S(S(S(S n))))\
+          \ = S(S(S n)) — pred of S k = k, which is definitional. So:\n\nrewrite Nat.sub_1_r. The goal\
+          \ exponent becomes Nat.pred (S(S(S(S n)))) which is definitionally S(S(S n)). But rewrite needs\
+          \ syntactic match for pow_succ_r'? pow_succ_r' (S(S(S(S n)))) (S(S n)) : S(S(S(S n))) ^ S (S\
+          \ (S n)) = ... The goal has ^ Nat.pred (S(S(S(S n)))). These are convertible but rewrite matching\
+          \ is syntactic up to... rewrite uses unification which does allow conversion in some cases?\
+          \ Risky.\n\nCleaner approach: restructure induction to avoid minus entirely. Prove by induction\
+          \ the auxiliary: forall n, fact (n+3) < (n+3)^(n+2), then for the original goal with n ≥ 3,\
+          \ write n = m + 3.\n\nAuxiliary step: fact (n+4) = (n+4) * fact (n+3) < (n+4) * (n+3)^(n+2)\
+          \ ≤ (n+4) * (n+4)^(n+2) = (n+4)^(n+3). All in + form, no minus.\n\n```rocq\nintros n Hn.\nassert\
+          \ (Haux : forall m, fact (m + 3) < (m + 3) ^ (m + 2)).\n{ intro m. induction m as [|m IH].\n\
+          \  - simpl. (* fact 3 < 3^2 *) lia.  -- need computation\n  - ... }\ndestruct m... \n```\nHmm\
+          \ wait, then from Haux: exists m with n = m + 3 (n ≥ 3): destruct (Nat.le_exists_sub 3 n) ...\
+          \ messy. Simpler: destruct n as [|[|[|m]]] at the top, handle 0,1,2 with lia, and in the last\
+          \ case set n := m, goal: fact (S(S(S m))) < S(S(S m)) ^ (S(S(S m)) - 1). S(S(S m)) - 1 = S(S\
+          \ m) definitionally (reflexivity). So:\n\n```rocq\nintros n Hn.\ndestruct n as [|[|[|m]]]; try\
+          \ lia.\nassert (He : S (S (S m)) - 1 = S (S m)) by reflexivity.\nrewrite He.\nchange (fact (S\
+          \ (S (S m)))) with (S (S (S m)) * fact (S (S m))).\nrewrite (Nat.pow_succ_r' (S (S (S m))) (S\
+          \ m)).  (* (S(S(S m)))^(S(S m)) = S(S(S m)) * S(S(S m))^(S m) *)\n```\nWait, exponent S(S m)\
+          \ = S (S m), so b = S m. Goal RHS: S(S(S m)) ^ S(S m) → rewrite gives S(S(S m)) * S(S(S m))\
+          \ ^ S m.\n\nHmm wait, but goal is: S(S(S m)) * fact (S(S m)) < S(S(S m)) ^ (S(S m)). After rewriting\
+          \ RHS: S(S(S m)) * fact (S(S m)) < S(S(S m)) * (S(S(S m)) ^ (S m)).\n\napply Nat.mul_lt_mono_pos_l\
+          \ with p := S(S(S m)); [lia | ].\nNow: fact (S(S m)) < S(S(S m)) ^ S m.\n\nfact (S(S m)) = S(S\
+          \ m) * fact (S m) = S(S m) * S m * fact m. Let me just build a chain:\n\nfact (S(S m)) < S(S(S\
+          \ m)) ^ (S m).\n\nApproach: fact (S(S m)) = S(S m) * fact (S m) < S(S m) * (S m) [since fact\
+          \ (S m) ≤ S m when S m ≥ 1: fact k ≤ k for k ≥ 1]. And S(S m) * S m = S(S m) * S m. Need < S(S(S\
+          \ m)) ^ S m = S(S(S m)) * (S(S(S m)))^m? Hmm, this is getting complicated. Alternative: use\
+          \ bound fact (S(S m)) ≤ (S(S m)) * (S(S m)) ≤ ... hmm.\n\nLet's think: S(S(S m)) ^ S m = S(S(S\
+          \ m)) * S(S(S m)) ^ m ≥ S(S(S m)) * S(S m) (since S(S(S m))^m ≥ S(S m) for m... pow of something\
+          \ ≥ 2). Actually simpler: S(S(S m)) ^ S m ≥ S(S(S m)) * S(S(S m)) when m ≥ 1, ≥ S(S(S m)) when\
+          \ m = 0.\n\nWe need fact (S(S m)) < S(S(S m)) ^ (S m).\n- fact (S(S m)) = S(S m) * (S m) * fact\
+          \ m.\n- Claim: fact m ≤ (S(S m))^(m-?)... hmm.\n\nAlternative cleaner chain: fact (S(S m)) =\
+          \ S(S m) * fact (S m). And fact (S m) ≤ S m * fact m ≤ S m * (S(S m))^m? Since fact m ≤ m^...\
+          \ hmm no.\n\nLet's do: fact (S(S m)) ≤ S(S m) * S(S m) [since fact (S m) ≤ S m ≤ S(S m)]. And\
+          \ S(S m) * S(S m) < S(S(S m)) ^ S m? Check: RHS = S(S(S m)) * S(S(S m))^m. If m = 0: RHS = 3^1\
+          \ = 3, LHS = 2*2 = 4. 4 < 3 false! So that bound fails for m=0. Indeed fact 2 = 2 < 3^1 = 3.\
+          \ OK.\n\nBetter: fact (S(S m)) = S(S m) * fact (S m) ≤ S(S m) * S m (fact (S m) ≤ S m for S\
+          \ m ≥ 1... fact k ≤ k! for k≥1; fact (S m) ≤ S m? fact 1 = 1 ≤ 1, fact 2 = 2 ≤ 2, fact 3 = 6\
+          \ > 3. Hmm, fact (S m) ≤ S m only for S m ≤ 2. Not general.)\n\nRight — the actual math: fact\
+          \ (S(S m)) = S(S m) * S m * fact m. And S(S(S m))^(S m) = S(S(S m)) * S(S(S m))^m. We need S(S\
+          \ m) * S m * fact m < S(S(S m)) * S(S(S m))^m.\n\nNote fact m ≤ (S(S(S m)))^m? fact m ≤ m^...\
+          \ hmm, fact m ≤ 2^(m-1)-ish... Actually fact m ≤ (S(S m))^m: fact m ≤ m! and each factor ≤ ...\
+          \ fact m = product of 1..m ≤ m^m? Each of the m factors ≤ m, so fact m ≤ m^m ≤ (S(S m))^m. Hmm\
+          \ but that itself needs proof.\n\nAlternative: use the earlier tested-step approach with induction.\
+          \ My tested lemma: forall n, fact (S(S(S n))) < S(S(S n))^(S(S n)) -> fact (S(S(S(S n)))) <\
+          \ S(S(S(S n)))^(S(S(S n))). Proven successfully. So use induction on the +3-shifted statement\
+          \ with the general step lemma for all n (not just ≥ 3):\n\nClaim: forall m, fact (m + 3) < (m\
+          \ + 3)^(m + 2).\n- Base m=0: fact 3 < 3^2: 6 < 9. simpl/compute + lia.\n- Step: fact (m+4) <\
+          \ (m+4)^(m+3). fact (m+4) = (m+4) * fact (m+3) < (m+4) * (m+3)^(m+2) ≤ (m+4) * (m+4)^(m+2) =\
+          \ (m+4)^(m+3).\n\nThe last step: (m+4) * (m+4)^(m+2) = (m+4)^(S(m+2)) = (m+4)^(m+3) by pow_succ_r'.\
+          \ So:\n\nrewrite Nat.pow_succ_r' (a := m+4) (b := m+2): goal RHS (m+4)^(m+3) → (m+4) * (m+4)^(m+2).\
+          \ Wait, pow_succ_r' : a ^ S b = a * a ^ b. Is (m+4)^(m+3) syntactically a ^ S b? m+3 vs S (m+2):\
+          \ these are convertible but not syntactically equal. Hmm. Need `replace (m + 3) with (S (m +\
+          \ 2)) by lia` first, or use `Nat.pow_succ_r` which is stated as a^(n+m) ... Let me check: Nat.pow_succ_r\
+          \ : a ^ S n = a * a ^ n? That's pow_succ_r'. There's also `Nat.pow_succ_r : forall n m a, a\
+          \ ^ (n + m) = a^n * a^m`? Actually in Coq's Nat module: `Nat.pow_add_r : a^(n+m) = a^n * a^m`,\
+          \ `Nat.pow_succ_r : a^(S n) = a * a^n` (requires no side condition?) and `Nat.pow_succ_r'` is\
+          \ the same without Nat req? Earlier Check showed pow_succ_r' : a ^ S b = a * a ^ b, no condition.\n\
+          \nSimplest: in the goal, replace exponent forms. Let me write the aux statement with S forms\
+          \ directly to avoid +: \n\nClaim: forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n)).\n\
+          - Base n=0: fact 3 < 3^2 → 6 < 9. `simpl; lia` — will simpl reduce fact 3 and 3^2? fact 3 →\
+          \ 6? fact unfolds: fact 3 = 3 * fact 2 = 3 * 2 * fact 1 = 3*2*1 = 6. simpl should do it. 3^2:\
+          \ pow 3 2 = 3 * pow 3 1 = 3 * (3 * pow 3 0) = 3*(3*1) = 9. simpl gives 6 < 9, lia. Or `compute;\
+          \ lia` — but compute might turn things into S S S ... numerals; lia handles nat numerals fine.\
+          \ Actually `lia` alone might not since it doesn't compute fact. Use `simpl. lia.` Alternatively\
+          \ `vm_compute; lia`. I'll use `simpl. lia.` Risk: simpl might not fully reduce pow? pow is defined\
+          \ recursively: pow n m = match m with 0 => 1 | S m => n * pow n m. So pow 3 2 → 3 * (3 * 1)\
+          \ = 9. Should be fine.\n\n- Step: assume fact (S(S(S n))) < S(S(S n))^(S(S n)). Show fact (S(S(S(S\
+          \ n)))) < S(S(S(S n)))^(S(S(S n))). This is exactly my tested lemma! And I proved it with:\n\
+          \n```\nchange (fact (S (S (S (S n))))) with (S (S (S (S n))) * fact (S (S (S n)))).\nrewrite\
+          \ (Nat.pow_succ_r' (S (S (S (S n)))) (S (S n))).\napply Nat.lt_le_trans with (m := S (S (S (S\
+          \ n))) * (S (S (S n))) ^ (S (S n))).\napply Nat.mul_lt_mono_pos_l. lia. exact IH.\napply Nat.mul_le_mono_l.\
+          \ apply Nat.pow_le_mono_l. lia.\n```\nWait, the tested lemma proof ended: after apply Nat.mul_lt_mono_pos_l\
+          \ (needs 0 < p): goals 0 < S(S(S(S n))) — lia. And n < m: fact (S(S(S n))) < S(S(S n))^(S(S\
+          \ n)) — exact IH. Then second goal: S(S(S(S n))) * (S(S(S n)))^(S(S n)) ≤ S(S(S(S n))) * S(S(S(S\
+          \ n)))^(S(S n)): apply Nat.mul_le_mono_l; goal (S(S(S n)))^(S(S n)) ≤ S(S(S(S n)))^(S(S n));\
+          \ apply Nat.pow_le_mono_l; goal S(S(S n)) ≤ S(S(S(S n))); lia. But my tested script wrote `apply\
+          \ Nat.pow_le_mono_l. lia.` — pow_le_mono_l : a <= b -> a^c <= b^c, so one goal a <= b, closed\
+          \ by lia. Good, and it was verified (\"Unnamed_thm is defined\").\n\nThen final: given n ≥ 3,\
+          \ destruct n as [|[|[|m]]]; try lia; then apply the aux claim with n := m.\n\nWait — destruct\
+          \ n then `try lia` for first three branches: goals are 3 <= 0, 3 <= 1, 3 <= 2 — lia closes.\
+          \ Fourth branch: goal fact (S(S(S m))) < S(S(S m))^(S(S(S m)) - 1). Need S(S(S m)) - 1 = S(S\
+          \ m): `replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.` Hmm, is `S(S(S m)) - 1 = S(S\
+          \ m)` by reflexivity? Nat.sub (S (S (S m))) 1 = match: sub is\n\n```\nFixpoint sub (n m : nat)\
+          \ : nat :=\n  match n, m with\n  | S k, S l => sub k l\n  | _, _ => n\n  end.\n```\nsub (S(S(S\
+          \ m))) (S 0) → sub (S(S m)) 0 → match second arg 0 → returns n = S(S m). reflexivity works (both\
+          \ sides reduce). Good.\n\nThen `apply (Haux m)`? Haux : forall n, fact (S(S(S n))) < S(S(S n))^(S(S\
+          \ n)). Goal after replace: fact (S(S(S m))) < S(S(S m))^(S(S m)). Exact match: `exact (Haux\
+          \ m).` or `apply Haux.`\n\nBut wait: order — I need to assert Haux before destructing n (since\
+          \ Haux's proof uses its own induction with variable n; no conflict if asserted before destruct,\
+          \ but the inner proof introduces its own n via `intro n`). Let me write:\n\n```rocq\nintros\
+          \ n Hn.\nassert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).\n{ intro m.\
+          \ induction m as [|m IH].\n  - simpl. lia.\n  - change (fact (S (S (S (S m))))) with (S (S (S\
+          \ (S m))) * fact (S (S (S m)))).\n    rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).\n\
+          \    apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).\n    + apply\
+          \ Nat.mul_lt_mono_pos_l; [lia | exact IH].\n    + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l.\
+          \ lia. }\ndestruct n as [|[|[|m]]]; try lia.\nreplace (S (S (S m)) - 1) with (S (S m)) by reflexivity.\n\
+          apply Haux.\n```\n\nConcerns:\n1. In `apply Nat.lt_le_trans with (m := ...)`: Nat.lt_le_trans\
+          \ : n < m -> m <= p -> n < p. The goal is fact(...) < RHS. Fine. But the binder name `m` conflicts\
+          \ with... in this scope, IH's variable m is in context; using `with (m := ...)` refers to the\
+          \ lemma's binder name, fine (lt_le_trans's middle var is named m in stdlib: `Nat.lt_le_trans\
+          \ : forall n m p, n < m -> m <= p -> n < p`). Yes.\n\n2. `apply Nat.mul_lt_mono_pos_l; [lia\
+          \ | exact IH].` — mul_lt_mono_pos_l : 0 < p -> n < m <-> p*n < p*m. It's an iff! Check output:\
+          \ `forall p n m : nat, 0 < p -> n < m <-> p * n < p * m`. So applying it to goal p*n < p*m:\
+          \ apply with an iff... `apply` can use iff via the projection? No — apply on an iff statement\
+          \ against a goal that matches one side: Coq's apply does handle iff by trying both directions?\
+          \ Actually, `apply` with an iff hypothesis: Coq will apply the appropriate direction automatically\
+          \ (apply recognizes iff and uses `proj1`/`proj2` as needed). Yes, `apply H` where H : A <->\
+          \ B and goal is B works — Coq applies the iff as an implication. Confirmed behavior in modern\
+          \ Coq: apply unfolds iff via applying the <-> as ... Hmm, actually I recall that `apply` does\
+          \ work with iff: \"apply term\" if term's type is an inductive with... The Coq manual: apply\
+          \ can handle iff since it treats <-> like a conjunction of implications? I believe `apply iff_lemma`\
+          \ works because Coq tries to unify the conclusion with the goal using the lemma as if it were\
+          \ `A -> B` (it uses \"apply in\" / the special handling). Yes — Coq's apply supports applying\
+          \ <--> lemmas; it will pick proj2/proj1. I'm fairly confident this works (common idiom: `apply\
+          \ Nat.mul_lt_mono_pos_l; lia.` — hmm but here after applying we get two goals: 0 < p and n <\
+          \ m). Actually wait — if it's an iff, apply would produce goals from the chosen direction: direction\
+          \ proj2 : (p*n < p*m) -> n < m... no. Lemma: 0 < p -> (n < m <-> p*n < p*m). Applying to goal\
+          \ p*n < p*m: unify conclusion p*n < p*m with goal — the iff's right side. Coq's apply does handle\
+          \ this (it uses `iff` as a definitional... it tries `apply proj?`). I tested the whole lemma\
+          \ already and it worked! The tested script included exactly `apply Nat.mul_lt_mono_pos_l. lia.\
+          \ exact IH.` and it was accepted (\"Unnamed_thm is defined\"). Great, so no concern.\n\n3. Base\
+          \ case: `simpl. lia.` Goal: fact 3 < 3^2? No wait — aux base: fact (S(S(S 0))) < S(S(S 0))^(S(S\
+          \ 0)). simpl: fact 3 → computes: fact (S(S(S 0))): unfold → S(S(S 0)) * fact (S(S 0)) → ...\
+          \ → 3 * (2 * (1 * fact 0))? fact 0 = 1. So 3*(2*(1*1)) = 6. And pow: 3^(2) → 3 * (3 * 1) = 9.\
+          \ Goal 6 < 9, lia. Should work. But does simpl fully reduce `fact (S (S (S 0)))`? The fixpoint\
+          \ reduces when recursive arg is constructor: yes, all the way to 6. And pow similarly to 9.\
+          \ Alternatively use `vm_compute. lia.` — safer? simpl should be fine; if it partially reduces,\
+          \ lia might still fail on non-numerals. To be safe, use `compute. lia.`? compute reduces everything\
+          \ to normal form: 6 < 9 → S(S(...)) numerals, lia handles. Actually compute gives binary/positive?\
+          \ nat is unary: S(S(S(S(S(S 0))))) — lia fine. I'll use `simpl. lia.` — I'm fairly confident.\
+          \ Hmm, small risk that simpl leaves `fact 3` unreduced? No — fact's decreasing argument is the\
+          \ nat itself; simpl unfolds fixpoints applied to constructors. Fine.\n\nAlso potential issue:\
+          \ within the assert's braces, induction on m — IH name: `induction m as [|m IH]`. Good.\n\n\
+          4. `replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.` — reflexivity proof of the equation:\
+          \ the two sides are convertible, reflexivity works. But note: after destruct, is the goal literally\
+          \ `fact (S (S (S m))) < S (S (S m)) ^ (S (S (S m)) - 1)`? The original: fact n < n ^ (n - 1)\
+          \ with n := S(S(S m)). Yes.\n\nAlso `destruct n as [|[|[|m]]]; try lia.` — after try lia, only\
+          \ the last branch remains? Wait, branches: n=0: goal 3 <= 0, lia closes. n=1: 3 <= 1, lia. n=2:\
+          \ 3 <= 2, lia. n=S(S(S m)): goal fact... The `try lia` applies to all 4 goals, closing the first\
+          \ three. Good.\n\nOne more check: `Hn : 3 <= n` still in context in last branch (as 3 <= S(S(S\
+          \ m))) — unused, fine.\n\nAlso namespace: with `Require Import Arith`, is `fact` in scope? The\
+          \ theorem statement uses `fact`, given. Nat.pow_succ_r', Nat.mul_lt_mono_pos_l etc. — with Arith\
+          \ imported, Nat module is accessible (Nat is in Coq.Init? Nat module of Arith — `Nat` is Peano.Nat\
+          \ available via Init). Fine.\n\nAlso `change (fact (S (S (S (S m))))) with (...)`: fact (S k)\
+          \ unfolds to k * fact k definitionally, so change works.\n\nBut wait — in the step, does the\
+          \ goal display `fact (S (S (S (S m))))` or could `induction` have left it in some other form?\
+          \ Goal: fact (S(S(S(S m)))) < S(S(S(S m)))^(S(S(S m))). Yes.\n\nOne subtlety: `rewrite (Nat.pow_succ_r'\
+          \ (S (S (S (S m)))) (S (S m)))` rewrites RHS occurrence S(S(S(S m)))^(S(S(S m))) → S(S(S(S m)))\
+          \ * S(S(S(S m)))^(S(S m)). Since pow_succ_r' a b : a ^ S b = a * a ^ b with a = S(S(S(S m))),\
+          \ b = S(S m): a^S b = a^(S(S(S m))) = matches. Good — tested already with n.\n\nLet me also\
+          \ double check the tested proof's first tactic: `change (fact (S (S (S (S n))))) with (S (S\
+          \ (S (S n))) * fact (S (S (S n)))).` — worked in test. \n\nNow also confirm base case of aux:\
+          \ I should maybe verify quickly, but I'm reasonably confident. Alternatively make base `vm_compute.\
+          \ lia.` — vm_compute definitely reduces. I'll use vm_compute to be safe? vm_compute on nat:\
+          \ fine. But if the goal were somehow weird... it's just 6 < 9. Use `simpl. lia.` Hmm, one risk\
+          \ with simpl: it may rewrite goal into `6 < 9` where 6, 9 are... fine.\n\nActually, let me combine:\
+          \ `intros n Hn.` then assert. Full script:\n\n```rocq\nintros n Hn.\nassert (Haux : forall n,\
+          \ fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).\n{ intro m. induction m as [|m IH].\n  - simpl.\
+          \ lia.\n  - change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).\n \
+          \   rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).\n    apply Nat.lt_le_trans with (m\
+          \ := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).\n    + apply Nat.mul_lt_mono_pos_l; [lia\
+          \ | exact IH].\n    + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }\ndestruct n as\
+          \ [|[|[|m]]]; try lia.\nreplace (S (S (S m)) - 1) with (S (S m)) by reflexivity.\napply Haux.\n\
+          ```\n\nWait — inside the assert block, `intro m` then `induction m` — but assert statement used\
+          \ binder name n; intro m renames fine.\n\nHmm, one thing: in the step case, the goal after induction\
+          \ is `fact (S (S (S (S m)))) < S (S (S (S m))) ^ (S (S (S m)))` — exponent is S(S(S m)) = S\
+          \ (S (S m)), matching pow_succ_r' with b = S(S m): a ^ S (S (S m))... wait pow_succ_r' a b :\
+          \ a ^ S b. S b = S(S(S m)) → b = S(S m). Yes, I pass (S (S m)). Correct.\n\nAlso `apply Nat.mul_lt_mono_pos_l;\
+          \ [lia | exact IH].` — the semicolon syntax with two goals: mul_lt_mono_pos_l applied gives\
+          \ goals: 0 < p and (n < m) — wait, since it's iff, apply yields goals `0 < p` and `n < m`. [lia\
+          \ | exact IH] handles. But careful: after apply, does the second goal appear as `fact (S(S(S\
+          \ m))) < S(S(S m))^(S(S m))` (the iff's left side)? exact IH matches. Tested version did `apply\
+          \ Nat.mul_lt_mono_pos_l. lia. exact IH.` sequentially — worked. The bracket version equivalent.\n\
+          \nAlso Nat.lt_le_trans argument `with (m := ...)`: the middle variable. In Coq's Nat.lt_le_trans:\
+          \ `forall n m p : nat, n < m -> m <= p -> n < p`. Good.\n\nPotential name capture: `with (m\
+          \ := ...)` — m is also our context variable; the `with` clause refers to the lemma's binder,\
+          \ so it's fine (it instantiates the lemma's m).\n\nI'm fairly confident. Submit."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4052
+        output_tokens: 9416
+        cached_input_tokens: 2422
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: reasoning_cache_hit
+        metadata:
+          msg_index_in_chat: 11
+          number_of_reasoning_items: 1
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 4052
+      input_tokens_details:
+        cached_tokens: 2422
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 9416
+      output_tokens_details:
+        reasoning_tokens: 9058
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 13468
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros n Hn.
+                assert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).
+                { intro m. induction m as [|m IH].
+                  - simpl. lia.
+                  - change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).
+                    rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).
+                    apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).
+                    + apply Nat.mul_lt_mono_pos_l; [lia | exact IH].
+                    + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }
+                destruct n as [|[|[|m]]]; try lia.
+                replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.
+                apply Haux.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros n Hn.
+          - 'assert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).'
+          - '{ intro m. induction m as [|m IH].'
+          - '- simpl. lia.'
+          - '- change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).'
+          - rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).
+          - apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).
+          - + apply Nat.mul_lt_mono_pos_l; [lia | exact IH].
+          - + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }
+          - destruct n as [|[|[|m]]]; try lia.
+          - replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.
+          - apply Haux.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/induction/induction_nfactltnexpnm1ngt3.v
+              theorem_name: induction_nfactltnexpnm1ngt3
+              tactics:
+                - intros n Hn.
+                - 'assert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).'
+                - '{ intro m. induction m as [|m IH].'
+                - '- simpl. lia.'
+                - '- change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).'
+                - rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).
+                - apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).
+                - + apply Nat.mul_lt_mono_pos_l; [lia | exact IH].
+                - + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }
+                - destruct n as [|[|[|m]]]; try lia.
+                - replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.
+                - apply Haux.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - intros n Hn.
+            - 'assert (Haux : forall n, fact (S (S (S n))) < S (S (S n)) ^ (S (S n))).'
+            - '{ intro m. induction m as [|m IH].'
+            - '- simpl. lia.'
+            - '- change (fact (S (S (S (S m))))) with (S (S (S (S m))) * fact (S (S (S m)))).'
+            - rewrite (Nat.pow_succ_r' (S (S (S (S m)))) (S (S m))).
+            - apply Nat.lt_le_trans with (m := S (S (S (S m))) * (S (S (S m))) ^ (S (S m))).
+            - + apply Nat.mul_lt_mono_pos_l; [lia | exact IH].
+            - + apply Nat.mul_le_mono_l. apply Nat.pow_le_mono_l. lia. }
+            - destruct n as [|[|[|m]]]; try lia.
+            - replace (S (S (S m)) - 1) with (S (S m)) by reflexivity.
+            - apply Haux.
+          finished: true
+          probe: null
+          auto_finished: false

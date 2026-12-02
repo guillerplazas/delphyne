@@ -1,0 +1,599 @@
+# delphyne-command
+
+command: run_strategy
+args:
+  strategy: fresh_solver
+  args:
+    problem_file: miniF2F/valid/mathd/algebra/mathd_algebra_132.v
+    theorem_name: mathd_algebra_132
+    assisted: false
+    playbook: ''
+    turn_budget: 32
+  policy: fresh_solver_policy
+  policy_args:
+    model_name: kit:kit.deepseek-v4-flash
+    reasoning_effort: null
+    snapshots: /home/guille/anaconda3/envs/guille/delphyne/examples/omphalos/experiments/campaigns/l0_calibration/transport/fit_design__deepseek-flash__mathd_algebra_132__draw1
+    num_requests: 32
+    dollar_allowance: null
+    output_tokens: 32768
+    request_timeout: 600
+    parallel_tool_calls: false
+    max_tool_calls: 4
+    busy_retries: 4
+  budget:
+    num_requests: 32.0
+  cache_file: configs/fit_design__deepseek-flash__mathd_algebra_132__draw1/cache.yaml
+  embeddings_cache_file: configs/fit_design__deepseek-flash__mathd_algebra_132__draw1/embeddings.cache.h5
+  cache_mode: create
+  export_log: false
+  export_browsable_trace: false
+outcome:
+  diagnostics: []
+  result:
+    success: true
+    values:
+      - |
+        intros x f g Hf Hg Heq.
+        assert (Heq' : x^2 + 2 = (x + 2)^2).
+          assert (Hl : f (g x) = x^2 + 2).
+            rewrite Hf. rewrite Hg. reflexivity.
+          assert (Hr : g (f x) = (x + 2)^2).
+            rewrite Hg. rewrite Hf. reflexivity.
+          rewrite <- Hl.
+          rewrite <- Hr.
+          apply Heq.
+        nra.
+    spent_budget:
+      num_requests: 3
+      num_completions: 3
+      input_tokens: 17451
+      output_tokens: 3651
+      cached_input_tokens: 10752
+      price: 0.0
+    success_nodes:
+      - 25
+    raw_trace:
+      nodes:
+        1: nested($0)
+        2: child(%1, $1{@1})
+        3: nested($2)
+        4: child(%3, $3{@2})
+        5: child(%4, $4{@3})
+        6: child(%2, $2{%5})
+        7: nested($5)
+        8: child(%7, $6{@4})
+        9: child(%6, $5{%8})
+        10: child(%9, $7{@5})
+        11: nested($8)
+        12: child(%11, $9{@6})
+        13: child(%12, $10{@7})
+        14: child(%10, $8{%13})
+        15: nested($11)
+        16: child(%15, $12{@8})
+        17: child(%14, $11{%16})
+        18: nested($13)
+        19: child(%18, $14{@9})
+        20: child(%17, $13{%19})
+        21: child(%20, $15{@10})
+        22: nested($16)
+        23: child(%22, $17{@11})
+        24: child(%23, $18{@12})
+        25: child(%21, $16{%24})
+      spaces:
+        0: main
+        1: local(%1, cands)
+        2: local(%2, cands)
+        3: local(%3, query)
+        4: local(%4, query)
+        5: local(%6, cands)
+        6: local(%7, query)
+        7: local(%9, cands)
+        8: local(%10, cands)
+        9: local(%11, query)
+        10: local(%12, query)
+        11: local(%14, cands)
+        12: local(%15, query)
+        13: local(%17, cands)
+        14: local(%18, query)
+        15: local(%20, cands)
+        16: local(%21, cands)
+        17: local(%22, query)
+        18: local(%23, query)
+      answers:
+        1:
+          space: 1
+          answer:
+            mode: null
+            content: |+
+              We unfold the function equations, combine them with the given equality,
+              and let `nra` solve the resulting quadratic equation.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              unfold f, g in *.
+              assert (Hx : x^2 + 2 = (x + 2)^2) by (rewrite <- Heq; repeat rewrite Hf, Hg; reflexivity).
+              nra.
+              ```
+
+
+              Wait — `f` and `g` are variables, not definitions, so `unfold` won't work. Let me rewrite using the hypotheses instead.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              transitivity (g (f x)).
+              - apply Heq.
+              - rewrite Hf, Hg. rewrite Hf, Hg. nra.
+              ```
+
+              Hmm, let me reconsider. We have `f (g x) = g (f x)` in context. The LHS is `f (g x)`, and rewriting `Hf` and `Hg` we get `f (g x) = g x + 2 = x^2 + 2`. The RHS `g (f x) = (f x)^2 = (x+2)^2`. Let me write this out carefully.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hf in Heq.
+              rewrite Hg in Heq.
+              rewrite Hg in Heq.
+              rewrite Hf in Heq.
+              nra.
+              ```
+
+              First `rewrite Hf in Heq`: in `f (g x) = g (f x)`, `f (g x)` matches `f x` with `x := g x`, becoming `g x + 2`. It also matches `g (f x)` matching `f x` inside → `g (x + 2)`. Good. Then rewrite `Hg`: `g x` → `x^2` in the LHS, and `g (x+2)` → `(x+2)^2` on the RHS. Then `nra` solves.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hf in Heq.
+              repeat rewrite Hg in Heq.
+              nra.
+              ```
+              Let me verify by checking whether `nra` handles `x^2` and `(x+2)^2`. Since these are polynomials, `nra` should handle them.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hf in Heq.
+              rewrite Hg in Heq.
+              rewrite Hg in Heq.
+              nra.
+              ```
+
+              I make the full proposals:
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hf in Heq.
+              rewrite Hg in Heq.
+              nra.
+              ```
+
+              Let me trace: after `intros`, `Heq : f (g x) = g (f x)`. `rewrite Hf in Heq` rewrites all occurrences of `f y` in `Heq`. Occurrence 1: `f (g x)` → `(g x) + 2`. Occurrence 2: `g (f x)` → `g (x + 2)`. So `Heq : g x + 2 = g (x + 2)`. `rewrite Hg in Heq`: `g x` → `x^2`, `g (x+2)` → `(x+2)^2`. So `Heq : x^2 + 2 = (x+2)^2`. `nra` closes. Good.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hf in Heq.
+              rewrite Hg in Heq.
+              nra.
+              ```
+
+
+              Let me submit this.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: 'SearchPattern (forall x : R, R_sqr (x + _) = _ + _ * x + (_:R)^2).'
+        2:
+          space: 3
+          answer:
+            mode: null
+            content: |
+              - intros x f g Hf Hg Heq.
+              - rewrite Hf in Heq.
+              - rewrite Hg in Heq.
+              - nra.
+        3:
+          space: 4
+          answer:
+            mode: null
+            content: |
+              success: false
+              failing_index: 3
+              failing_tactic: nra.
+              error_message: '(-32003, ''Coq: No applicable tactic.'')'
+              remaining_goals:
+                - |-
+                  x  : R
+                  f, g  : R -> R
+                  Hf  : forall x0 : R, f x0 = x0 + 2
+                  Hg  : forall x0 : R, g x0 = x0 ^ 2
+                  Heq  : x ^ 2 + 2 = g (f x)
+                  |-x = -1 / 2
+              proof_so_far:
+                - intros x f g Hf Hg Heq.
+                - rewrite Hf in Heq.
+                - rewrite Hg in Heq.
+              finished: false
+              probe: null
+              auto_finished: false
+        4:
+          space: 6
+          answer:
+            mode: null
+            content: |
+              'Rocq rejected the command: (-32003, ''Coq: The reference R_sqr was not found in the current environment.'')'
+        5:
+          space: 7
+          answer:
+            mode: null
+            content: |+
+              I see — `rewrite Hf in Heq` rewrote the inner `f x` in `g (f x)` too. Let me do it in the right order: rewrite `Hg` first to handle `g (f x)`, wait, but `Hg` only matches free `x` inside `g`. Let me be careful.
+
+              Current context after the first rewrite attempt: `Heq : x^2 + 2 = g (f x)`. I need `g (f x)` → `(f x)^2` → `(x+2)^2`. Rewriting `Hg` (which says `g x0 = x0^2`) with `x0 := f x` gives `g (f x) = (f x)^2`. Then `Hf` with `x0 := x` gives `(x+2)^2`. So I need to rewrite `Hg` first here, then `Hf`. Actually my second `rewrite Hg in Heq` matched `g x` on the LHS only, not `g (f x)`. The auto-name `x0` mismatch... let me just do explicit steps.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              rewrite Hg in Heq.  (* wasn't reached *)
+              ```
+
+              Actually the issue: after `rewrite Hf in Heq`, `Heq : f (g x) = g (f x)` → rewriting `f y`: first `f (g x)` → `g x + 2`, and inside `g (f x)` the `f x` → `x + 2`, giving `g (x+2)`. So `Heq : g x + 2 = g (x + 2)`. Then `rewrite Hg in Heq`: `g x` → `x^2`, `g (x+2)` → `(x+2)^2`. Result: `Heq : x^2 + 2 = (x+2)^2`. That's what I expected, but the error shows `Heq : x^2 + 2 = g (f x)` — so `rewrite Hf` did NOT rewrite inside `g (f x)`? Actually the error shows goal after 3 steps: steps were intros, rewrite Hf, rewrite Hg. After rewrite Hf, `Heq` should be... the displayed one is `x^2 + 2 = g (f x)`, meaning rewrite Hg replaced `g x` but not `g (f x)`, and rewrite Hf only affected... hmm, the display shows the current goal's context. The last successful step was `rewrite Hg`. So after `rewrite Hf`, `Heq : g x + 2 = g (f x)`? Then `rewrite Hg` → `x^2 + 2 = g (f x)`. Yes! `rewrite Hf` did not rewrite inside `g (f x)`? Actually it should. Wait, `f x` inside `g (f x)` — `rewrite Hf` rewrites all occurrences of `f _`. `f (g x)` gives `g x + 2`. `g (f x)` contains `f x` which matches `Hf`. So it should become `g (x+2)`. But apparently only one occurrence got rewritten — likely because `f (g x)` and `f x`... no. The display `x^2 + 2 = g (f x)` indicates `g x` was rewritten to `x^2` but `g (f x)` wasn't rewritten by Hg (which matches only `g (a free variable)`? No, `g x0` with `x0 := f x` matches `g (f x)`).
+
+              I'm overanalyzing. Let me just use explicit rewriting in the goal with `replace` and `nra`.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              replace (f (g x)) with (x^2 + 2) by (rewrite Hg, Hf; ring).
+              replace (g (f x)) with ((x + 2)^2) by (rewrite Hf, Hg; ring).
+              nra.
+              ```
+
+              Hmm, `replace` in the hypothesis would be needed. Actually the equality `Heq : f (g x) = g (f x)` — I can rewrite inside it with `rewrite` by giving each specific instance. Let me rewrite each side using pattern-directed rewrite. Use `change`/`ring`. Simpler: get the equation out.
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              assert (Heq' : x^2 + 2 = (x + 2)^2).
+                transitivity (g (f x)).
+                - apply Heq.
+                - rewrite Hg. rewrite Hf. reflexivity.
+              nra.
+              ```
+
+              Wait — the first transitivity step: `x^2 + 2 = g (f x)`. `apply Heq` needs `Heq : f (g x) = g (f x)`. I need `x^2 + 2 = f (g x)`. Compute `f (g x) = g x + 2 = x^2 + 2`. So better:
+
+              ```rocq
+              intros x f g Hf Hg Heq.
+              assert (Heq' : x^2 + 2 = (x + 2)^2).
+                rewrite <- Heq.
+                rewrite Hg, Hf.
+                ring.
+              nra.
+              ```
+
+              Here `Heq : f (g x) = g (f x)`. `rewrite <- Heq` turns goal `x^2 + 2 = (x+2)^2` into `x^2 + 2 = f (g x)`. Then `rewrite Hg` → `x^2 + 2 = g x + 2`? No — Hg rewrites `g x` in goal: `f (g x)` → `f (x^2)`. Hmm that's wrong direction. `rewrite Hg` rewrites the pattern `g _` appearing as a term. In `f (g x)`, rewriting `g x` → `x^2` gives `f (x^2)`. Not helpful. Let me instead simplify `f (g x)` first: rewrite Hf gives `g x + 2`. Good:
+
+              Goal after `rewrite <- Heq`: `x^2 + 2 = f (g x)`. `rewrite Hf` → `x^2 + 2 = g x + 2`. Then `rewrite Hg` → `x^2 + 2 = x^2 + 2`. And `ring` or `reflexivity`. Then `nra` for the main goal with `Heq'`.
+
+              But `Heq'` says `x^2 + 2 = (x+2)^2`, and goal `x = -1/2`. `nra` can prove that since it knows polynomial identity — yes `(x+2)^2 = x^2 + 4x + 4`, so `x^2+2 = x^2+4x+4` → `4x = -2` → `x = -1/2`. nra handles reals with nonlinearity. Good.
+
+              Full proof:
+              ```rocq
+              intros x f g Hf Hg Heq.
+              assert (Heq' : x^2 + 2 = (x + 2)^2).
+                rewrite <- Heq.
+                rewrite Hf.
+                rewrite Hg.
+                ring.
+              nra.
+              ```
+
+
+
+            tool_calls:
+              - name: ReadSkill
+                args:
+                  skill_name: tactics-reference
+              - name: SearchRocq
+                args:
+                  command: Print Rpow.
+        6:
+          space: 9
+          answer:
+            mode: null
+            content: |
+              - intros x f g Hf Hg Heq.
+              - 'assert (Heq'' : x^2 + 2 = (x + 2)^2).'
+              - rewrite <- Heq.
+              - rewrite Hf.
+              - rewrite Hg.
+              - ring.
+              - nra.
+        7:
+          space: 10
+          answer:
+            mode: null
+            content: |
+              success: false
+              failing_index: 2
+              failing_tactic: rewrite <- Heq.
+              error_message: '(-32003, ''Coq: Found no subterm matching "g (f x)" in the current goal.'')'
+              remaining_goals:
+                - |-
+                  x  : R
+                  f, g  : R -> R
+                  Hf  : forall x0 : R, f x0 = x0 + 2
+                  Hg  : forall x0 : R, g x0 = x0 ^ 2
+                  Heq  : f (g x) = g (f x)
+                  |-x ^ 2 + 2 = (x + 2) ^ 2
+                - |-
+                  x  : R
+                  f, g  : R -> R
+                  Hf  : forall x0 : R, f x0 = x0 + 2
+                  Hg  : forall x0 : R, g x0 = x0 ^ 2
+                  Heq  : f (g x) = g (f x)
+                  Heq'  : x ^ 2 + 2 = (x + 2) ^ 2
+                  |-x = -1 / 2
+              proof_so_far:
+                - intros x f g Hf Hg Heq.
+                - 'assert (Heq'' : x^2 + 2 = (x + 2)^2).'
+              finished: false
+              probe: null
+              auto_finished: false
+        8:
+          space: 12
+          answer:
+            mode: null
+            content: |
+              |
+                # Rocq Tactics Reference
+
+                Comprehensive tactics reference for Rocq theorem proving.
+
+                ## Decision Tree
+
+                ```
+                Goal is X = X?                    → reflexivity
+                Goal is arithmetic?               → ring / lia / lra / nia / nra
+                Goal is propositional logic?      → tauto / firstorder / intuition
+                Goal has hypothesis to apply?     → exact H / apply H
+                Goal needs case analysis?         → destruct / case_eq
+                Goal needs induction?             → induction n
+                Goal needs contradiction?         → exfalso / absurd
+                Goal needs classical logic?       → classic (Require Import Classical)
+                Don't know?                       → auto / eauto / trivial
+                ```
+
+                ## Quick Reference
+
+                | Want to... | Use |
+                |-----------|-----|
+                | Prove X = X | `reflexivity` |
+                | Prove with exact term | `exact term` |
+                | Apply a lemma | `apply lemma` |
+                | Introduce hypotheses | `intros` / `intros x H` |
+                | Split conjunction | `split` |
+                | Prove disjunction (left) | `left` |
+                | Prove disjunction (right) | `right` |
+                | Provide existential witness | `exists witness` |
+                | Case analysis | `destruct x` |
+                | Induction | `induction n` |
+                | Rewrite | `rewrite H` / `rewrite <- H` |
+                | Simplify | `simpl` / `cbn` / `unfold f` |
+                | Arithmetic (integers) | `lia` / `omega` |
+                | Arithmetic (reals) | `lra` / `nra` |
+                | Ring equations | `ring` |
+                | Field equations | `field` |
+                | Auto-prove | `auto` / `eauto` / `trivial` |
+                | Propositional logic | `tauto` / `intuition` |
+                | First-order logic | `firstorder` |
+                | Decide (finite) | `decide` / `reflexivity` |
+                | Contradiction | `contradiction` / `discriminate` |
+                | Inversion | `inversion H` |
+                | Injection | `injection H as H'` |
+                | Clear hypothesis | `clear H` |
+                | Rename hypothesis | `rename H into H'` |
+                | Assert intermediate | `assert (H : P)` |
+                | Pose proof | `pose proof (lemma args) as H` |
+                | Specialize | `specialize (H arg)` |
+                | Generalize | `generalize dependent x` |
+                | Replace term | `replace t1 with t2` |
+                | Compute | `compute` / `cbv` / `vm_compute` |
+                | Pattern match | `match goal with ... end` |
+
+                ## Essential Tactics
+
+                ### Simplification
+                - `simpl` — weak head normal form reduction
+                - `cbn` — call-by-name reduction (often better than simpl)
+                - `unfold f` — unfold a specific definition
+                - `compute` — full reduction
+                - `cbv` — call-by-value (full reduction)
+                - `vm_compute` — compiled computation (fast but opaque)
+
+                ### Case Analysis
+                - `destruct x` — case split
+                - `destruct x as [H1 H2]` — with naming
+                - `destruct x eqn:E` — remember equation
+                - `case_eq x` — case with equation
+                - `inversion H` — inversion on inductive hypothesis
+
+                ### Rewriting
+                - `rewrite H` — rewrite left-to-right
+                - `rewrite <- H` — rewrite right-to-left
+                - `rewrite H1, H2` — sequential rewrites
+                - `rewrite H in H'` — rewrite in hypothesis
+                - `rewrite H in *` — rewrite everywhere
+                - `simpl_rewrite` / `autorewrite with db` — automated rewriting
+
+                ### Application
+                - `exact term` — provide exact proof term
+                - `apply lemma` — apply a lemma
+                - `eapply lemma` — apply with existential variables
+                - `refine term` — partial proof term with holes
+
+                ### Construction
+                - `split` — prove conjunction
+                - `left` / `right` — prove disjunction
+                - `exists witness` — provide existential witness
+                - `constructor` — apply first matching constructor
+                - `econstructor` — constructor with existential variables
+
+                ### Specialized Automation
+
+                | Tactic | Domain | Import |
+                |--------|--------|--------|
+                | `ring` | Ring equations | `Require Import Ring.` |
+                | `field` | Field equations | `Require Import Field.` |
+                | `lia` | Linear integer arithmetic | `Require Import Lia.` |
+                | `lra` | Linear real arithmetic | `Require Import Lra.` |
+                | `nia` | Nonlinear integer arithmetic | `Require Import Lia.` |
+                | `nra` | Nonlinear real arithmetic | `Require Import Lra.` |
+                | `psatz` | Polynomial arithmetic | `Require Import Psatz.` |
+                | `omega` | Integer arithmetic (deprecated) | `Require Import Omega.` |
+                | `tauto` | Propositional logic | (built-in) |
+                | `firstorder` | First-order logic | (built-in) |
+                | `intuition` | Intuitionistic logic | (built-in) |
+                | `decide` | Decidable goals | (built-in) |
+                | `congruence` | Congruence closure | (built-in) |
+
+                ### Tactic Combinations
+
+                ```coq
+                (* Simplify then auto *)
+                simpl; auto.
+
+                (* Introduce then destruct *)
+                intros H; destruct H as [H1 H2].
+
+                (* Induction with automation *)
+                induction n; simpl; auto.
+
+                (* Cases with lia *)
+                destruct (le_dec n m); lia.
+
+                (* Assert and use *)
+                assert (H : P) by auto.
+                exact (f H).
+                ```
+
+                ## Interactive Exploration
+
+                ```coq
+                Check term.               (* See type *)
+                Print term.               (* See definition *)
+                About term.               (* Full info *)
+                Search pattern.            (* Find lemmas *)
+                SearchPattern pattern.     (* Pattern search *)
+                Locate "notation".         (* Find notation source *)
+                Print Assumptions thm.     (* Check axiom usage *)
+                ```
+
+                ## Advanced Patterns
+
+                ### Calc-style (with `transitivity`)
+                ```coq
+                transitivity middle_term.
+                - (* first part *) ...
+                - (* second part *) ...
+                ```
+
+                ### Conv-style (selective rewriting)
+                ```coq
+                (* Rewrite only the left side of an equation *)
+                pattern (f x).
+                rewrite H.
+                ```
+
+                ### Focused Tactics
+                ```coq
+                (* Apply tactic to specific goal *)
+                1: auto.    (* first goal *)
+                2: lia.     (* second goal *)
+                all: auto.  (* all goals *)
+                ```
+
+                ### Ltac
+                ```coq
+                (* Simple tactic macro *)
+                Ltac my_tactic := intros; simpl; auto.
+
+                (* Pattern matching *)
+                Ltac solve_eq :=
+                  match goal with
+                  | |- ?x = ?x => reflexivity
+                  | |- _ => ring
+                  end.
+                ```
+        9:
+          space: 14
+          answer:
+            mode: null
+            content: |
+              'Rocq rejected the command: (-32003, ''Coq: Rpow not a defined object.'')'
+        10:
+          space: 15
+          answer:
+            mode: null
+            content: "The issue: `rewrite <- Heq` needs the RHS `g (f x)` to match exactly. In the goal\
+              \ `x^2 + 2 = (x+2)^2`, there's no `g (f x)` yet. I should first transform the goal so `f\
+              \ (g x)` appears. Let me instead prove the identity directly by rewriting terms step by\
+              \ step.\n\nI'll prove `x^2 + 2 = (x+2)^2` by computating both sides through `f` and `g`:\n\
+              \n```rocq\nintros x f g Hf Hg Heq.\nassert (Hf : f (g x) = g x + 2) by (rewrite Hf; reflexivity).\n\
+              ```\n\nHmm, needs care. Let me prove `Heq'` by first computing `f (g x)`:\n\n```rocq\nassert\
+              \ (Heq' : x^2 + 2 = (x + 2)^2).\n  assert (Hl : f (g x) = x^2 + 2).\n    rewrite Hf. rewrite\
+              \ Hg. reflexivity.\n  assert (Hr : g (f x) = (x + 2)^2).\n    rewrite Hg. rewrite Hf. reflexivity.\n\
+              \  rewrite <- Hl.\n  rewrite <- Hr.\n  apply Heq.\n```\n\nWait, `apply Heq` closes `f (g\
+              \ x) = g (f x)`. And `rewrite <- Hl` replaces `x^2 + 2` in the goal `x^2 + 2 = (x+2)^2`\
+              \ with `f (g x)`, giving `f (g x) = (x+2)^2`. Then `rewrite <- Hr` replaces `(x+2)^2` with\
+              \ `g (f x)`, giving `f (g x) = g (f x)`. Apply Heq. \n\nFor `Hl : f (g x) = x^2 + 2`: `rewrite\
+              \ Hf` with the pattern `f _` matches `f (g x)` → `g x + 2`. Goal: `g x + 2 = x^2 + 2`. `rewrite\
+              \ Hg` → `x^2 + 2 = x^2 + 2`. reflexivity. Good.\n\nFor `Hr : g (f x) = (x + 2)^2`: `rewrite\
+              \ Hg` matches `g (f x)` → `(f x)^2`. Then `rewrite Hf` → `(x+2)^2`. Wait, goal `(f x)^2\
+              \ = (x+2)^2`, rewrite Hf gives `(x+2)^2 = (x+2)^2`. But rewriting Hf inside `(f x)^2` applies.\
+              \ Good. But careful: `rewrite Hg` might also try to rewrite `x^2`? No, `Hg` is `g x0 = x0^2`;\
+              \ it matches only `g _` applications. Fine.\n\nThen final `nra` with `Heq'` in context closes\
+              \ `x = -1/2`.\n\n```rocq\nintros x f g Hf Hg Heq.\nassert (Heq' : x^2 + 2 = (x + 2)^2).\n\
+              \  assert (Hl : f (g x) = x^2 + 2).\n    rewrite Hf. rewrite Hg. reflexivity.\n  assert\
+              \ (Hr : g (f x) = (x + 2)^2).\n    rewrite Hg. rewrite Hf. reflexivity.\n  rewrite <- Hl.\n\
+              \  rewrite <- Hr.\n  apply Heq.\nnra.\n```\n\n\nLet me verify `x^2 + 2 = (x+2)^2` plus `nra`\
+              \ proves `x = -1/2`. The equation gives `4x = -2`, i.e., `x = -1/2`. nra should handle this.\
+              \ Good. Submit.\n\n"
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Search (_ ^ 2 = _ ^ 2 -> _).
+        11:
+          space: 17
+          answer:
+            mode: null
+            content: |
+              - intros x f g Hf Hg Heq.
+              - 'assert (Heq'' : x^2 + 2 = (x + 2)^2).'
+              - 'assert (Hl : f (g x) = x^2 + 2).'
+              - rewrite Hf. rewrite Hg. reflexivity.
+              - 'assert (Hr : g (f x) = (x + 2)^2).'
+              - rewrite Hg. rewrite Hf. reflexivity.
+              - rewrite <- Hl.
+              - rewrite <- Hr.
+              - apply Heq.
+              - nra.
+        12:
+          space: 18
+          answer:
+            mode: null
+            content: |
+              success: true
+              failing_index: null
+              failing_tactic: null
+              error_message: null
+              remaining_goals: []
+              proof_so_far:
+                - intros x f g Hf Hg Heq.
+                - 'assert (Heq'' : x^2 + 2 = (x + 2)^2).'
+                - 'assert (Hl : f (g x) = x^2 + 2).'
+                - rewrite Hf. rewrite Hg. reflexivity.
+                - 'assert (Hr : g (f x) = (x + 2)^2).'
+                - rewrite Hg. rewrite Hf. reflexivity.
+                - rewrite <- Hl.
+                - rewrite <- Hr.
+                - apply Heq.
+                - nra.
+              finished: true
+              probe: null
+              auto_finished: false

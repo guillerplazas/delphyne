@@ -1,0 +1,2070 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem mathd_numbertheory_198 :
+              (5 ^ 2005) mod 100 = 25.
+            ```
+
+            ## Informal statement
+
+            What is the tens digit of $5^{2005}$? Show that it is 2.
+
+            ## Informal proof sketch
+
+            Note that for $n\geq 2$, the last two digits of $5^n$ are 25.  To prove this, note
+               that $5^2\equiv 25 \pmod{100}$, and whenever $5^{n-1}\equiv 25\pmod{100}$, we also
+               have $5^n=5\cdot 5^{n-1}\equiv 5\cdot 25 \equiv 125 \equiv 25 \pmod{100}$. Thus the
+               tens digit of $5^{2005}$ is $2$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |+
+          We need `Z` divisibility / modular arithmetic. Let me check what lemmas are available.
+
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: Search (_ mod 100 = _) in Z.
+          - name: SearchRocq
+            args:
+              command: Search (_ * _ mod _ = _) in Z.
+          - name: SearchRocq
+            args:
+              command: Search (Zmod).
+          - name: SearchRocq
+            args:
+              command: Check Z.mod_mul.
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3757
+        output_tokens: 206
+        cached_input_tokens: 3328
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 3757
+      input_tokens_details:
+        cached_tokens: 3328
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 206
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 3963
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (_ mod 100 = _) in Z.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (_ * _ mod _ = _) in Z.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (Zmod).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Notation Zmod is deprecated since 8.17.
+            Use Coq.ZArith.BinIntDef.Z.modulo instead
+            [deprecated-syntactic-definition-since-8.17,deprecated-since-8.17,deprecated-syntactic-definition,deprecated,default]
+            Zmod_eqm: forall N a : Z, eqm N (a mod N) a
+            Zmod_0_r: forall a : Z, a mod 0 = a
+            Z_mod_same_full: forall a : Z, a mod a = 0
+            Zmod_0_l: forall a : Z, 0 mod a = 0
+            ZifyInst.Op_Z_mod: ZifyClasses.BinOp Z.modulo
+            Zmod'_correct: forall a b : Z, Zmod' a b = a mod b
+            Zmod_mod: forall a n : Z, (a mod n) mod n = a mod n
+            Z.gcd_mod_l: forall a b : Z, Z.gcd (a mod b) b = Z.gcd a b
+            Z.mod_1_r: forall a : Z, a mod 1 = 0
+            Z.mod_0_r_ext: forall x y : Z, y = 0 -> x mod y = x
+            Z.gcd_mod_r: forall a b : Z, Z.gcd a (b mod a) = Z.gcd a b
+            Z_mod_same: forall a : Z, a > 0 -> a mod a = 0
+            Z_mod_mult: forall a b : Z, (a * b) mod b = 0
+            Zmod_div: forall a b : Z, a mod b / b = 0
+            Zmod_1_r: forall a : Z, a mod 1 = 0
+            Znumtheory.Zdivide_mod: forall a b : Z, (b | a) -> a mod b = 0
+            Z.mod_mod_abs_r: forall a b : Z, (a mod Z.abs b) mod b = a mod b
+            Z.mod_mod_opp_r: forall a b : Z, (a mod - b) mod b = a mod b
+            Z.mod_0_l: forall a : Z, a <> 0 -> 0 mod a = 0
+            Z_mod_nonneg_nonneg: forall a b : Z, 0 <= a -> 0 <= b -> 0 <= a mod b
+            Z.mod_same: forall a : Z, a <> 0 -> a mod a = 0
+            Zmod_opp_opp: forall a b : Z, - a mod - b = - (a mod b)
+            Z.mod_opp_r_mod: forall a b : Z, (a mod b) mod - b = a mod - b
+            Z.mod_opp_mod_opp: forall a b : Z, - (- a mod b) mod b = a mod b
+            Z.mod_abs_r_mod: forall a b : Z, (a mod b) mod Z.abs b = a mod Z.abs b
+            Z.mod_wd:
+              Morphisms.Proper
+                (Morphisms.respectful Z.eq (Morphisms.respectful Z.eq Z.eq)) Z.modulo
+            Znumtheory.rel_prime_mod_rev:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime (p mod q) q -> Znumtheory.rel_prime p q
+            Znumtheory.rel_prime_mod:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime p q -> Znumtheory.rel_prime (p mod q) q
+            Z.mod_le: forall a b : Z, 0 <= a -> 0 < b -> a mod b <= a
+            Zmod_le: forall a b : Z, 0 < b -> 0 <= a -> a mod b <= a
+            Z.mod_mod_divide: forall a b c : Z, (c | b) -> (a mod b) mod c = a mod c
+            Z_mod_remainder: forall a b : Z, b <> 0 -> Remainder (a mod b) b
+            Zmult_mod_idemp_l: forall a b n : Z, (a mod n * b) mod n = (a * b) mod n
+            Z.mod_pow_l: forall a b c : Z, (a mod c) ^ b mod c = a ^ b mod c
+            Zminus_mod_idemp_l: forall a b n : Z, (a mod n - b) mod n = (a - b) mod n
+            Zmult_mod_idemp_r: forall a b n : Z, (b * (a mod n)) mod n = (b * a) mod n
+            Zplus_mod_idemp_l: forall a b n : Z, (a mod n + b) mod n = (a + b) mod n
+            Zminus_mod_idemp_r: forall a b n : Z, (a - b mod n) mod n = (a - b) mod n
+            Z_mod_zero_opp_full: forall a b : Z, a mod b = 0 -> - a mod b = 0
+            Zplus_mod_idemp_r: forall a b n : Z, (b + a mod n) mod n = (b + a) mod n
+            Z_mod_zero_opp_r: forall a b : Z, a mod b = 0 -> a mod - b = 0
+            Zmult_mod_distr_r: forall a b c : Z, (a * c) mod (b * c) = a mod b * c
+            Zmult_mod_distr_l: forall a b c : Z, (c * a) mod (c * b) = c * (a mod b)
+            Z_mod_plus_full: forall a b c : Z, (a + b * c) mod c = a mod c
+            Z_div_mod_eq_full: forall a b : Z, a = b * (a / b) + a mod b
+            Z.mod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Nat2Z.inj_mod:
+              forall n m : nat, Z.of_nat (n mod m) = Z.of_nat n mod Z.of_nat m
+            N2Z.inj_mod: forall n m : N, Z.of_N (n mod m) = Z.of_N n mod Z.of_N m
+            Zmod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Zminus_mod: forall a b n : Z, (a - b) mod n = (a mod n - b mod n) mod n
+            Zplus_mod: forall a b n : Z, (a + b) mod n = (a mod n + b mod n) mod n
+            Z.mod_div: forall a b : Z, b <> 0 -> a mod b / b = 0
+            Z.mod_mul: forall a b : Z, b <> 0 -> (a * b) mod b = 0
+            Z.mod_mod: forall a n : Z, n <> 0 -> (a mod n) mod n = a mod n
+            Zmult_mod: forall a b n : Z, (a * b) mod n = (a mod n * (b mod n)) mod n
+            Z_div_exact_full_1: forall a b : Z, a = b * (a / b) -> a mod b = 0
+            Z.mod_sign_mul: forall a b : Z, b <> 0 -> 0 <= a mod b * b
+            Z.mod_pos_bound: forall a b : Z, 0 < b -> 0 <= a mod b < b
+            Znumtheory.Zmod_divide: forall a b : Z, b <> 0 -> a mod b = 0 -> (b | a)
+            Z.mod_neg_bound: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z_mod_neg: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z.mod_bou
+            [truncated; refine your query]
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Check Z.mod_mul.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Z.mod_mul
+                 : forall a b : Z, b <> 0 -> (a * b) mod b = 0
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem mathd_numbertheory_198 :
+              (5 ^ 2005) mod 100 = 25.
+            ```
+
+            ## Informal statement
+
+            What is the tens digit of $5^{2005}$? Show that it is 2.
+
+            ## Informal proof sketch
+
+            Note that for $n\geq 2$, the last two digits of $5^n$ are 25.  To prove this, note
+               that $5^2\equiv 25 \pmod{100}$, and whenever $5^{n-1}\equiv 25\pmod{100}$, we also
+               have $5^n=5\cdot 5^{n-1}\equiv 5\cdot 25 \equiv 125 \equiv 25 \pmod{100}$. Thus the
+               tens digit of $5^{2005}$ is $2$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |+
+              We need `Z` divisibility / modular arithmetic. Let me check what lemmas are available.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Search (_ mod 100 = _) in Z.
+              - name: SearchRocq
+                args:
+                  command: Search (_ * _ mod _ = _) in Z.
+              - name: SearchRocq
+                args:
+                  command: Search (Zmod).
+              - name: SearchRocq
+                args:
+                  command: Check Z.mod_mul.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (_ mod 100 = _) in Z.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (_ * _ mod _ = _) in Z.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (Zmod).
+          result: |-
+            Notation Zmod is deprecated since 8.17.
+            Use Coq.ZArith.BinIntDef.Z.modulo instead
+            [deprecated-syntactic-definition-since-8.17,deprecated-since-8.17,deprecated-syntactic-definition,deprecated,default]
+            Zmod_eqm: forall N a : Z, eqm N (a mod N) a
+            Zmod_0_r: forall a : Z, a mod 0 = a
+            Z_mod_same_full: forall a : Z, a mod a = 0
+            Zmod_0_l: forall a : Z, 0 mod a = 0
+            ZifyInst.Op_Z_mod: ZifyClasses.BinOp Z.modulo
+            Zmod'_correct: forall a b : Z, Zmod' a b = a mod b
+            Zmod_mod: forall a n : Z, (a mod n) mod n = a mod n
+            Z.gcd_mod_l: forall a b : Z, Z.gcd (a mod b) b = Z.gcd a b
+            Z.mod_1_r: forall a : Z, a mod 1 = 0
+            Z.mod_0_r_ext: forall x y : Z, y = 0 -> x mod y = x
+            Z.gcd_mod_r: forall a b : Z, Z.gcd a (b mod a) = Z.gcd a b
+            Z_mod_same: forall a : Z, a > 0 -> a mod a = 0
+            Z_mod_mult: forall a b : Z, (a * b) mod b = 0
+            Zmod_div: forall a b : Z, a mod b / b = 0
+            Zmod_1_r: forall a : Z, a mod 1 = 0
+            Znumtheory.Zdivide_mod: forall a b : Z, (b | a) -> a mod b = 0
+            Z.mod_mod_abs_r: forall a b : Z, (a mod Z.abs b) mod b = a mod b
+            Z.mod_mod_opp_r: forall a b : Z, (a mod - b) mod b = a mod b
+            Z.mod_0_l: forall a : Z, a <> 0 -> 0 mod a = 0
+            Z_mod_nonneg_nonneg: forall a b : Z, 0 <= a -> 0 <= b -> 0 <= a mod b
+            Z.mod_same: forall a : Z, a <> 0 -> a mod a = 0
+            Zmod_opp_opp: forall a b : Z, - a mod - b = - (a mod b)
+            Z.mod_opp_r_mod: forall a b : Z, (a mod b) mod - b = a mod - b
+            Z.mod_opp_mod_opp: forall a b : Z, - (- a mod b) mod b = a mod b
+            Z.mod_abs_r_mod: forall a b : Z, (a mod b) mod Z.abs b = a mod Z.abs b
+            Z.mod_wd:
+              Morphisms.Proper
+                (Morphisms.respectful Z.eq (Morphisms.respectful Z.eq Z.eq)) Z.modulo
+            Znumtheory.rel_prime_mod_rev:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime (p mod q) q -> Znumtheory.rel_prime p q
+            Znumtheory.rel_prime_mod:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime p q -> Znumtheory.rel_prime (p mod q) q
+            Z.mod_le: forall a b : Z, 0 <= a -> 0 < b -> a mod b <= a
+            Zmod_le: forall a b : Z, 0 < b -> 0 <= a -> a mod b <= a
+            Z.mod_mod_divide: forall a b c : Z, (c | b) -> (a mod b) mod c = a mod c
+            Z_mod_remainder: forall a b : Z, b <> 0 -> Remainder (a mod b) b
+            Zmult_mod_idemp_l: forall a b n : Z, (a mod n * b) mod n = (a * b) mod n
+            Z.mod_pow_l: forall a b c : Z, (a mod c) ^ b mod c = a ^ b mod c
+            Zminus_mod_idemp_l: forall a b n : Z, (a mod n - b) mod n = (a - b) mod n
+            Zmult_mod_idemp_r: forall a b n : Z, (b * (a mod n)) mod n = (b * a) mod n
+            Zplus_mod_idemp_l: forall a b n : Z, (a mod n + b) mod n = (a + b) mod n
+            Zminus_mod_idemp_r: forall a b n : Z, (a - b mod n) mod n = (a - b) mod n
+            Z_mod_zero_opp_full: forall a b : Z, a mod b = 0 -> - a mod b = 0
+            Zplus_mod_idemp_r: forall a b n : Z, (b + a mod n) mod n = (b + a) mod n
+            Z_mod_zero_opp_r: forall a b : Z, a mod b = 0 -> a mod - b = 0
+            Zmult_mod_distr_r: forall a b c : Z, (a * c) mod (b * c) = a mod b * c
+            Zmult_mod_distr_l: forall a b c : Z, (c * a) mod (c * b) = c * (a mod b)
+            Z_mod_plus_full: forall a b c : Z, (a + b * c) mod c = a mod c
+            Z_div_mod_eq_full: forall a b : Z, a = b * (a / b) + a mod b
+            Z.mod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Nat2Z.inj_mod:
+              forall n m : nat, Z.of_nat (n mod m) = Z.of_nat n mod Z.of_nat m
+            N2Z.inj_mod: forall n m : N, Z.of_N (n mod m) = Z.of_N n mod Z.of_N m
+            Zmod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Zminus_mod: forall a b n : Z, (a - b) mod n = (a mod n - b mod n) mod n
+            Zplus_mod: forall a b n : Z, (a + b) mod n = (a mod n + b mod n) mod n
+            Z.mod_div: forall a b : Z, b <> 0 -> a mod b / b = 0
+            Z.mod_mul: forall a b : Z, b <> 0 -> (a * b) mod b = 0
+            Z.mod_mod: forall a n : Z, n <> 0 -> (a mod n) mod n = a mod n
+            Zmult_mod: forall a b n : Z, (a * b) mod n = (a mod n * (b mod n)) mod n
+            Z_div_exact_full_1: forall a b : Z, a = b * (a / b) -> a mod b = 0
+            Z.mod_sign_mul: forall a b : Z, b <> 0 -> 0 <= a mod b * b
+            Z.mod_pos_bound: forall a b : Z, 0 < b -> 0 <= a mod b < b
+            Znumtheory.Zmod_divide: forall a b : Z, b <> 0 -> a mod b = 0 -> (b | a)
+            Z.mod_neg_bound: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z_mod_neg: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z.mod_bou
+            [truncated; refine your query]
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Z.mod_mul.
+          result: |-
+            Z.mod_mul
+                 : forall a b : Z, b <> 0 -> (a * b) mod b = 0
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "We need to prove `(5 ^ 2005) mod 100 = 25`. Let me think about the structure.\n\nKey\
+          \ lemma: for all `n >= 2`, `(5 ^ n) mod 100 = 25`. We can prove this by induction using modular\
+          \ arithmetic: `5^(n+1) = 5 * 5^n`, and `(5 * 25) mod 100 = 25`.\n\nActually, \"5's powers mod\
+          \ 100 = 25 for n≥2\" - let me prove `Z_pow_mod : forall n, 2 <= n -> (5 ^ n) mod 100 = 25`.\n\
+          \nBase: `n = 2`: `(5^2) mod 100 = 25 mod 100 = 25`. Compute with `reflexivity`/`compute`? 25\
+          \ mod 100: `Z.modu`... In Z, `25 mod 100 = 25` needs nonnegativity. `lia` won't handle `mod`.\
+          \ We can use `Z.mod_pos_bound` or just `fold`/compute.\n\nActually simplest: `compute; reflexivity.`\
+          \ for base? 5^2005 is huge, can't compute. But induction with the step using modular lemmas.\n\
+          \nFor the step: `(5 ^ (S n)) mod 100`. Rewrite `5^(n+1) = 5 * 5^n`. Then use `Zmult_mod` or\
+          \ `Zmult_mod_idemp_l`: `(a mod n * b) mod n = (a*b) mod n`. So `(5 * 5^n) mod 100 = (5 mod 100\
+          \ * (5^n mod 100)) mod 100`. Hmm, `Zmult_mod: (a * b) mod n = (a mod n * (b mod n)) mod n`.\n\
+          \nActually simpler: `Zmult_mod_idemp_l : (a mod n * b) mod n = (a * b) mod n`. With `a = 25,\
+          \ b = 5^(n-1)...`. Hmm let me just do it manually.\n\nLet me think about the lemma proof structure:\n\
+          \n```\nLemma pow5_mod : forall n, 2 <= n -> (5 ^ n) mod 100 = 25.\nProof.\n  induction n.\n\
+          \  - intros. lia. (* contradiction *)\n  - destruct n.\n    + intros. lia. (* contradiction\
+          \ n=0 means S n = 1 = 2 impossible *)\n    + intros Hn. (* now n = S (S n') *)\n      (* base:\
+          \ n' = 0 gives case 2 *)\n      destruct n.\n      * (* case 2 *) compute; reflexivity.\n  \
+          \    * (* case >= 3, i.e. n' = S n'' *)\n        ...\n```\n\nHmm this gets messy with the raw\
+          \ induction. Let me instead do the forward version where the exponent is `n + 2`.\n\nActually,\
+          \ let me reconsider. Let me set up a cleaner lemma. Let me define for exponent `m >= 0`, (5\
+          \ ^ (m+2)) mod 100 = 25. Prove by induction on m.\n\nBase m=0: `(5^2) mod 100 = 25 mod 100 =\
+          \ 25`. \n\nStep: `(5^(Sm+2)) mod 100 = (5^(m+3)) mod 100`. And `5^(m+3) = 5 * 5^(m+2)`. Then\
+          \ `(5 * X) mod 100` where `X mod 100 = 25`. Using `Zmult_mod_idemp_r : (b * (a mod n)) mod n\
+          \ = (b * a) mod n`. Hmm which direction.\n\nLet me use `Zmult_mod : (a * b) mod n = (a mod n\
+          \ * (b mod n)) mod n`. With a=5, b=5^(m+2): `(5 * 5^(m+2)) mod 100 = (5 mod 100 * (5^(m+2) mod\
+          \ 100)) mod 100`. `5 mod 100 = 5` (needs proof, or compute). IH says `(5^(m+2) mod 100) = 25`.\
+          \ So RHS = `(5 * 25) mod 100 = 125 mod 100 = 25`.\n\nThis seems workable but requires setting\
+          \ up a forward lemma `forall n, (5 ^ (n+2)) mod 100 = 25` and then `n = 2003` since 2003+2 =\
+          \ 2005.\n\nLet me prove with `n = 2003` as a positive nat. So I'll use nat for the exponent\
+          \ and convert.\n\nActually, let me define it over nat. The goal is over Z. Let's set:\n\n`n`\
+          \ nat with `5 ^ (n+2)` in Z (using Z.pow). Hmm, mixing. Let me use Z throughout: exponent `n\
+          \ : nat`, value `5 ^ (Z.of_nat (n+2))`.\n\nActually cleanest: prove `forall n : nat, (5 ^ Z.of_nat\
+          \ (n + 2)) mod 100 = 25` and use `Z.pow`... wait `5 ^ e` where e is Z via `Z.pow`. In the goal\
+          \ `(5 ^ 2005)` where 2005 is a Z literal. Good.\n\nLet me prove an auxiliary lemma.\n\n```coq\n\
+          Lemma pow5_mod_100 : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25.\n```\n\nBase: n=0.\
+          \ `(5 ^ Z.of_nat 2) mod 100 = (5^2) mod 100 = 25 mod 100`. `Z.of_nat 2 = 2`. `5^2 = 25`. `25\
+          \ mod 100 = 25`. Prove: `replace (Z.of_nat (0 + 2)) with 2 by lia. reflexivity.` Wait `reflexivity`\
+          \ - does `25 mod 100` compute to 25 by reflexivity? `Zmod` is defined with division; `25 mod\
+          \ 100` should reduce via `compute` or `reflexivity` might work since... Actually `reflexivity`\
+          \ requires definitional equality. `25 mod 100` — Z.modulo is defined via `Z.modulo` which is\
+          \ primitive (Z.mod is a primitive operation). `reflexivity` typically does work for such simple\
+          \ cases since `Z.mod` reduces. Let me try `compute; reflexivity` or just `cbn`.\n\nActually\
+          \ for decimals like `25 mod 100`, `reflexivity` usually works because `mod` is primitive and\
+          \ reduces. Let me just use it.\n\nStep: assume IH for n, prove for S n:\n`(5 ^ Z.of_nat (S n\
+          \ + 2)) mod 100 = 25`.\n`Z.of_nat (S n + 2) = Z.of_nat (S (n+2)) = Z.of_nat (n+2) + 1`.\n`5\
+          \ ^ (e+1) = 5 * 5^e`. Then `(5 * 5^e) mod 100`. Using `Zmult_mod`: `(a * b) mod n = (a mod n\
+          \ * (b mod n)) mod n`. With a = 5, b = 5^e, n = 100.\n\nSo `(5 * 5^e) mod 100 = (5 mod 100 *\
+          \ (5^e mod 100)) mod 100`. `5 mod 100 = 5` (lia or reflexivity). IH: `5^e mod 100 = 25`. So\
+          \ `(5 * 25) mod 100 = 125 mod 100 = 25`.\n\nLet me carefully write the rewrite chain.\n\nLet\
+          \ me write:\n```\nrewrite <- Nat.add_succ_r.  (* S n + 2 = n + S 2 = n+3 *)\n```\n\nHmm, maybe\
+          \ I should just write the exponent as `Z.of_nat (n+2)` and handle `S n`:\n`Z.of_nat (S n + 2)\
+          \ = Z.of_nat (S (n + 2)) = Z.succ (Z.of_nat (n+2))`.\n\nThen `5 ^ Z.succ e` — in Z, `pow_succ`.\
+          \ There's `Z.pow_succ_r` or similar. Let me check for a lemma to convert `5 ^ (e+1)` to `5 *\
+          \ 5^e`.\n\nActually, let me simplify by stating the induction over the value directly. Let me\
+          \ not use `n+2`; instead prove a lemma: `forall e : Z, (forall ... )`. Let me use `Z.pow_succ_r`:\n\
+          \nLet me check lemma names.\n\nLet me search.\n\n"
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: Search (Z.pow _ (Z.succ _)).
+          - name: SearchRocq
+            args:
+              command: Search (Z.pow _ (_ + _)).
+          - name: SearchRocq
+            args:
+              command: Search (_ ^ _ mod _ = (_ mod _ * (_ ^ _ mod _)) mod _).
+          - name: SearchRocq
+            args:
+              command: Search ((_ mod _ * _) mod _).
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 5823
+        output_tokens: 4774
+        cached_input_tokens: 3584
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 5823
+      input_tokens_details:
+        cached_tokens: 3584
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 4774
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 10597
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                Lemma pow5_mod_100 : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - 'Lemma pow5_mod_100 : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25.'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              tactics:
+                - 'Lemma pow5_mod_100 : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25.'
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: null
+          failing_tactic: null
+          error_message: 'Failed to start session: Forbidden proof command: Lemma'
+          remaining_goals: []
+          proof_so_far: []
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (Z.pow _ (Z.succ _)).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Z.pow_succ_r: forall n m : Z, 0 <= m -> n ^ Z.succ m = n * n ^ m
+            Z.log2_spec: forall n : Z, 0 < n -> 2 ^ Z.log2 n <= n < 2 ^ Z.succ (Z.log2 n)
+            Z.log2_unique:
+              forall a b : Z, 0 <= b -> 2 ^ b <= a < 2 ^ Z.succ b -> Z.log2 a = b
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (Z.pow _ (_ + _)).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Z.pow_add_r:
+              forall a b c : Z, 0 <= b -> 0 <= c -> a ^ (b + c) = a ^ b * a ^ c
+            Zpower_exp: forall x n m : Z, n >= 0 -> m >= 0 -> x ^ (n + m) = x ^ n * x ^ m
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search (_ ^ _ mod _ = (_ mod _ * (_ ^ _ mod _)) mod _).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          (Rocq returned no output for this command.)
+          ...
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              command: Search ((_ mod _ * _) mod _).
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Zmult_mod_idemp_l: forall a b n : Z, (a mod n * b) mod n = (a * b) mod n
+            Zmult_mod: forall a b n : Z, (a * b) mod n = (a mod n * (b mod n)) mod n
+            Z.mul_mod_idemp_l:
+              forall a b n : Z, n <> 0 -> (a mod n * b) mod n = (a * b) mod n
+            Z.mul_mod:
+              forall a b n : Z, n <> 0 -> (a * b) mod n = (a mod n * (b mod n)) mod n
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import ZArith.
+            Open Scope Z_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem mathd_numbertheory_198 :
+              (5 ^ 2005) mod 100 = 25.
+            ```
+
+            ## Informal statement
+
+            What is the tens digit of $5^{2005}$? Show that it is 2.
+
+            ## Informal proof sketch
+
+            Note that for $n\geq 2$, the last two digits of $5^n$ are 25.  To prove this, note
+               that $5^2\equiv 25 \pmod{100}$, and whenever $5^{n-1}\equiv 25\pmod{100}$, we also
+               have $5^n=5\cdot 5^{n-1}\equiv 5\cdot 25 \equiv 125 \equiv 25 \pmod{100}$. Thus the
+               tens digit of $5^{2005}$ is $2$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |+
+              We need `Z` divisibility / modular arithmetic. Let me check what lemmas are available.
+
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Search (_ mod 100 = _) in Z.
+              - name: SearchRocq
+                args:
+                  command: Search (_ * _ mod _ = _) in Z.
+              - name: SearchRocq
+                args:
+                  command: Search (Zmod).
+              - name: SearchRocq
+                args:
+                  command: Check Z.mod_mul.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (_ mod 100 = _) in Z.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (_ * _ mod _ = _) in Z.
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (Zmod).
+          result: |-
+            Notation Zmod is deprecated since 8.17.
+            Use Coq.ZArith.BinIntDef.Z.modulo instead
+            [deprecated-syntactic-definition-since-8.17,deprecated-since-8.17,deprecated-syntactic-definition,deprecated,default]
+            Zmod_eqm: forall N a : Z, eqm N (a mod N) a
+            Zmod_0_r: forall a : Z, a mod 0 = a
+            Z_mod_same_full: forall a : Z, a mod a = 0
+            Zmod_0_l: forall a : Z, 0 mod a = 0
+            ZifyInst.Op_Z_mod: ZifyClasses.BinOp Z.modulo
+            Zmod'_correct: forall a b : Z, Zmod' a b = a mod b
+            Zmod_mod: forall a n : Z, (a mod n) mod n = a mod n
+            Z.gcd_mod_l: forall a b : Z, Z.gcd (a mod b) b = Z.gcd a b
+            Z.mod_1_r: forall a : Z, a mod 1 = 0
+            Z.mod_0_r_ext: forall x y : Z, y = 0 -> x mod y = x
+            Z.gcd_mod_r: forall a b : Z, Z.gcd a (b mod a) = Z.gcd a b
+            Z_mod_same: forall a : Z, a > 0 -> a mod a = 0
+            Z_mod_mult: forall a b : Z, (a * b) mod b = 0
+            Zmod_div: forall a b : Z, a mod b / b = 0
+            Zmod_1_r: forall a : Z, a mod 1 = 0
+            Znumtheory.Zdivide_mod: forall a b : Z, (b | a) -> a mod b = 0
+            Z.mod_mod_abs_r: forall a b : Z, (a mod Z.abs b) mod b = a mod b
+            Z.mod_mod_opp_r: forall a b : Z, (a mod - b) mod b = a mod b
+            Z.mod_0_l: forall a : Z, a <> 0 -> 0 mod a = 0
+            Z_mod_nonneg_nonneg: forall a b : Z, 0 <= a -> 0 <= b -> 0 <= a mod b
+            Z.mod_same: forall a : Z, a <> 0 -> a mod a = 0
+            Zmod_opp_opp: forall a b : Z, - a mod - b = - (a mod b)
+            Z.mod_opp_r_mod: forall a b : Z, (a mod b) mod - b = a mod - b
+            Z.mod_opp_mod_opp: forall a b : Z, - (- a mod b) mod b = a mod b
+            Z.mod_abs_r_mod: forall a b : Z, (a mod b) mod Z.abs b = a mod Z.abs b
+            Z.mod_wd:
+              Morphisms.Proper
+                (Morphisms.respectful Z.eq (Morphisms.respectful Z.eq Z.eq)) Z.modulo
+            Znumtheory.rel_prime_mod_rev:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime (p mod q) q -> Znumtheory.rel_prime p q
+            Znumtheory.rel_prime_mod:
+              forall p q : Z,
+              0 < q -> Znumtheory.rel_prime p q -> Znumtheory.rel_prime (p mod q) q
+            Z.mod_le: forall a b : Z, 0 <= a -> 0 < b -> a mod b <= a
+            Zmod_le: forall a b : Z, 0 < b -> 0 <= a -> a mod b <= a
+            Z.mod_mod_divide: forall a b c : Z, (c | b) -> (a mod b) mod c = a mod c
+            Z_mod_remainder: forall a b : Z, b <> 0 -> Remainder (a mod b) b
+            Zmult_mod_idemp_l: forall a b n : Z, (a mod n * b) mod n = (a * b) mod n
+            Z.mod_pow_l: forall a b c : Z, (a mod c) ^ b mod c = a ^ b mod c
+            Zminus_mod_idemp_l: forall a b n : Z, (a mod n - b) mod n = (a - b) mod n
+            Zmult_mod_idemp_r: forall a b n : Z, (b * (a mod n)) mod n = (b * a) mod n
+            Zplus_mod_idemp_l: forall a b n : Z, (a mod n + b) mod n = (a + b) mod n
+            Zminus_mod_idemp_r: forall a b n : Z, (a - b mod n) mod n = (a - b) mod n
+            Z_mod_zero_opp_full: forall a b : Z, a mod b = 0 -> - a mod b = 0
+            Zplus_mod_idemp_r: forall a b n : Z, (b + a mod n) mod n = (b + a) mod n
+            Z_mod_zero_opp_r: forall a b : Z, a mod b = 0 -> a mod - b = 0
+            Zmult_mod_distr_r: forall a b c : Z, (a * c) mod (b * c) = a mod b * c
+            Zmult_mod_distr_l: forall a b c : Z, (c * a) mod (c * b) = c * (a mod b)
+            Z_mod_plus_full: forall a b c : Z, (a + b * c) mod c = a mod c
+            Z_div_mod_eq_full: forall a b : Z, a = b * (a / b) + a mod b
+            Z.mod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Nat2Z.inj_mod:
+              forall n m : nat, Z.of_nat (n mod m) = Z.of_nat n mod Z.of_nat m
+            N2Z.inj_mod: forall n m : N, Z.of_N (n mod m) = Z.of_N n mod Z.of_N m
+            Zmod_1_l: forall a : Z, 1 < a -> 1 mod a = 1
+            Zminus_mod: forall a b n : Z, (a - b) mod n = (a mod n - b mod n) mod n
+            Zplus_mod: forall a b n : Z, (a + b) mod n = (a mod n + b mod n) mod n
+            Z.mod_div: forall a b : Z, b <> 0 -> a mod b / b = 0
+            Z.mod_mul: forall a b : Z, b <> 0 -> (a * b) mod b = 0
+            Z.mod_mod: forall a n : Z, n <> 0 -> (a mod n) mod n = a mod n
+            Zmult_mod: forall a b n : Z, (a * b) mod n = (a mod n * (b mod n)) mod n
+            Z_div_exact_full_1: forall a b : Z, a = b * (a / b) -> a mod b = 0
+            Z.mod_sign_mul: forall a b : Z, b <> 0 -> 0 <= a mod b * b
+            Z.mod_pos_bound: forall a b : Z, 0 < b -> 0 <= a mod b < b
+            Znumtheory.Zmod_divide: forall a b : Z, b <> 0 -> a mod b = 0 -> (b | a)
+            Z.mod_neg_bound: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z_mod_neg: forall a b : Z, b < 0 -> b < a mod b <= 0
+            Z.mod_bou
+            [truncated; refine your query]
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Z.mod_mul.
+          result: |-
+            Z.mod_mul
+                 : forall a b : Z, b <> 0 -> (a * b) mod b = 0
+        - role: assistant
+          answer:
+            mode: null
+            content: "We need to prove `(5 ^ 2005) mod 100 = 25`. Let me think about the structure.\n\n\
+              Key lemma: for all `n >= 2`, `(5 ^ n) mod 100 = 25`. We can prove this by induction using\
+              \ modular arithmetic: `5^(n+1) = 5 * 5^n`, and `(5 * 25) mod 100 = 25`.\n\nActually, \"\
+              5's powers mod 100 = 25 for n≥2\" - let me prove `Z_pow_mod : forall n, 2 <= n -> (5 ^ n)\
+              \ mod 100 = 25`.\n\nBase: `n = 2`: `(5^2) mod 100 = 25 mod 100 = 25`. Compute with `reflexivity`/`compute`?\
+              \ 25 mod 100: `Z.modu`... In Z, `25 mod 100 = 25` needs nonnegativity. `lia` won't handle\
+              \ `mod`. We can use `Z.mod_pos_bound` or just `fold`/compute.\n\nActually simplest: `compute;\
+              \ reflexivity.` for base? 5^2005 is huge, can't compute. But induction with the step using\
+              \ modular lemmas.\n\nFor the step: `(5 ^ (S n)) mod 100`. Rewrite `5^(n+1) = 5 * 5^n`. Then\
+              \ use `Zmult_mod` or `Zmult_mod_idemp_l`: `(a mod n * b) mod n = (a*b) mod n`. So `(5 *\
+              \ 5^n) mod 100 = (5 mod 100 * (5^n mod 100)) mod 100`. Hmm, `Zmult_mod: (a * b) mod n =\
+              \ (a mod n * (b mod n)) mod n`.\n\nActually simpler: `Zmult_mod_idemp_l : (a mod n * b)\
+              \ mod n = (a * b) mod n`. With `a = 25, b = 5^(n-1)...`. Hmm let me just do it manually.\n\
+              \nLet me think about the lemma proof structure:\n\n```\nLemma pow5_mod : forall n, 2 <=\
+              \ n -> (5 ^ n) mod 100 = 25.\nProof.\n  induction n.\n  - intros. lia. (* contradiction\
+              \ *)\n  - destruct n.\n    + intros. lia. (* contradiction n=0 means S n = 1 = 2 impossible\
+              \ *)\n    + intros Hn. (* now n = S (S n') *)\n      (* base: n' = 0 gives case 2 *)\n \
+              \     destruct n.\n      * (* case 2 *) compute; reflexivity.\n      * (* case >= 3, i.e.\
+              \ n' = S n'' *)\n        ...\n```\n\nHmm this gets messy with the raw induction. Let me\
+              \ instead do the forward version where the exponent is `n + 2`.\n\nActually, let me reconsider.\
+              \ Let me set up a cleaner lemma. Let me define for exponent `m >= 0`, (5 ^ (m+2)) mod 100\
+              \ = 25. Prove by induction on m.\n\nBase m=0: `(5^2) mod 100 = 25 mod 100 = 25`. \n\nStep:\
+              \ `(5^(Sm+2)) mod 100 = (5^(m+3)) mod 100`. And `5^(m+3) = 5 * 5^(m+2)`. Then `(5 * X) mod\
+              \ 100` where `X mod 100 = 25`. Using `Zmult_mod_idemp_r : (b * (a mod n)) mod n = (b * a)\
+              \ mod n`. Hmm which direction.\n\nLet me use `Zmult_mod : (a * b) mod n = (a mod n * (b\
+              \ mod n)) mod n`. With a=5, b=5^(m+2): `(5 * 5^(m+2)) mod 100 = (5 mod 100 * (5^(m+2) mod\
+              \ 100)) mod 100`. `5 mod 100 = 5` (needs proof, or compute). IH says `(5^(m+2) mod 100)\
+              \ = 25`. So RHS = `(5 * 25) mod 100 = 125 mod 100 = 25`.\n\nThis seems workable but requires\
+              \ setting up a forward lemma `forall n, (5 ^ (n+2)) mod 100 = 25` and then `n = 2003` since\
+              \ 2003+2 = 2005.\n\nLet me prove with `n = 2003` as a positive nat. So I'll use nat for\
+              \ the exponent and convert.\n\nActually, let me define it over nat. The goal is over Z.\
+              \ Let's set:\n\n`n` nat with `5 ^ (n+2)` in Z (using Z.pow). Hmm, mixing. Let me use Z throughout:\
+              \ exponent `n : nat`, value `5 ^ (Z.of_nat (n+2))`.\n\nActually cleanest: prove `forall\
+              \ n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25` and use `Z.pow`... wait `5 ^ e` where e\
+              \ is Z via `Z.pow`. In the goal `(5 ^ 2005)` where 2005 is a Z literal. Good.\n\nLet me\
+              \ prove an auxiliary lemma.\n\n```coq\nLemma pow5_mod_100 : forall n : nat, (5 ^ Z.of_nat\
+              \ (n + 2)) mod 100 = 25.\n```\n\nBase: n=0. `(5 ^ Z.of_nat 2) mod 100 = (5^2) mod 100 =\
+              \ 25 mod 100`. `Z.of_nat 2 = 2`. `5^2 = 25`. `25 mod 100 = 25`. Prove: `replace (Z.of_nat\
+              \ (0 + 2)) with 2 by lia. reflexivity.` Wait `reflexivity` - does `25 mod 100` compute to\
+              \ 25 by reflexivity? `Zmod` is defined with division; `25 mod 100` should reduce via `compute`\
+              \ or `reflexivity` might work since... Actually `reflexivity` requires definitional equality.\
+              \ `25 mod 100` — Z.modulo is defined via `Z.modulo` which is primitive (Z.mod is a primitive\
+              \ operation). `reflexivity` typically does work for such simple cases since `Z.mod` reduces.\
+              \ Let me try `compute; reflexivity` or just `cbn`.\n\nActually for decimals like `25 mod\
+              \ 100`, `reflexivity` usually works because `mod` is primitive and reduces. Let me just\
+              \ use it.\n\nStep: assume IH for n, prove for S n:\n`(5 ^ Z.of_nat (S n + 2)) mod 100 =\
+              \ 25`.\n`Z.of_nat (S n + 2) = Z.of_nat (S (n+2)) = Z.of_nat (n+2) + 1`.\n`5 ^ (e+1) = 5\
+              \ * 5^e`. Then `(5 * 5^e) mod 100`. Using `Zmult_mod`: `(a * b) mod n = (a mod n * (b mod\
+              \ n)) mod n`. With a = 5, b = 5^e, n = 100.\n\nSo `(5 * 5^e) mod 100 = (5 mod 100 * (5^e\
+              \ mod 100)) mod 100`. `5 mod 100 = 5` (lia or reflexivity). IH: `5^e mod 100 = 25`. So `(5\
+              \ * 25) mod 100 = 125 mod 100 = 25`.\n\nLet me carefully write the rewrite chain.\n\nLet\
+              \ me write:\n```\nrewrite <- Nat.add_succ_r.  (* S n + 2 = n + S 2 = n+3 *)\n```\n\nHmm,\
+              \ maybe I should just write the exponent as `Z.of_nat (n+2)` and handle `S n`:\n`Z.of_nat\
+              \ (S n + 2) = Z.of_nat (S (n + 2)) = Z.succ (Z.of_nat (n+2))`.\n\nThen `5 ^ Z.succ e` —\
+              \ in Z, `pow_succ`. There's `Z.pow_succ_r` or similar. Let me check for a lemma to convert\
+              \ `5 ^ (e+1)` to `5 * 5^e`.\n\nActually, let me simplify by stating the induction over the\
+              \ value directly. Let me not use `n+2`; instead prove a lemma: `forall e : Z, (forall ...\
+              \ )`. Let me use `Z.pow_succ_r`:\n\nLet me check lemma names.\n\nLet me search.\n\n"
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: Search (Z.pow _ (Z.succ _)).
+              - name: SearchRocq
+                args:
+                  command: Search (Z.pow _ (_ + _)).
+              - name: SearchRocq
+                args:
+                  command: Search (_ ^ _ mod _ = (_ mod _ * (_ ^ _ mod _)) mod _).
+              - name: SearchRocq
+                args:
+                  command: Search ((_ mod _ * _) mod _).
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (Z.pow _ (Z.succ _)).
+          result: |-
+            Z.pow_succ_r: forall n m : Z, 0 <= m -> n ^ Z.succ m = n * n ^ m
+            Z.log2_spec: forall n : Z, 0 < n -> 2 ^ Z.log2 n <= n < 2 ^ Z.succ (Z.log2 n)
+            Z.log2_unique:
+              forall a b : Z, 0 <= b -> 2 ^ b <= a < 2 ^ Z.succ b -> Z.log2 a = b
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (Z.pow _ (_ + _)).
+          result: |-
+            Z.pow_add_r:
+              forall a b c : Z, 0 <= b -> 0 <= c -> a ^ (b + c) = a ^ b * a ^ c
+            Zpower_exp: forall x n m : Z, n >= 0 -> m >= 0 -> x ^ (n + m) = x ^ n * x ^ m
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search (_ ^ _ mod _ = (_ mod _ * (_ ^ _ mod _)) mod _).
+          result: (Rocq returned no output for this command.)
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Search ((_ mod _ * _) mod _).
+          result: |-
+            Zmult_mod_idemp_l: forall a b n : Z, (a mod n * b) mod n = (a * b) mod n
+            Zmult_mod: forall a b n : Z, (a * b) mod n = (a mod n * (b mod n)) mod n
+            Z.mul_mod_idemp_l:
+              forall a b n : Z, n <> 0 -> (a mod n * b) mod n = (a * b) mod n
+            Z.mul_mod:
+              forall a b n : Z, n <> 0 -> (a * b) mod n = (a mod n * (b mod n)) mod n
+
+            ---
+
+            Your message also contained a proof. It was checked, and rejected:
+
+            Your previous message could not be processed:
+
+              Your proof was not run: it contains `Lemma`, which a proof may not contain. A proof must be complete and made of tactics only: no `admit` or `Admitted`, no new axioms or definitions, no commands. Remove it and close every goal yourself.
+
+            Remember the output format: end your message with exactly **one**
+            fenced code block containing only the body tactics of the proof, each
+            terminated with a `.`.
+      options:
+        model: kit.deepseek-v4-flash
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: "I cannot introduce helper lemmas — only leave the body tactics. So I'll do the induction\
+          \ inline.\n\nLet me plan: prove `(5 ^ 2005) mod 100 = 25` by an inline induction. I'll establish\
+          \ a claim via `assert` with a forall over nat:\n\n```\nassert (H : forall n : nat, 2 <= n ->\
+          \ (5 ^ Z.of_nat n) mod 100 = 25).\n```\n\nProve by induction on n. Then special-case n=2005.\n\
+          \nLet me write the induction carefully.\n\n`induction n`:\n- Base n=0: `intros Hl. lia.` (2\
+          \ <= 0 contradiction)\n- Step n=S n: `intros Hl.` Now I need `2 <= S n` case. If `n = 0`, then\
+          \ S n = 1 < 2 contradiction (n=0 base case covered). Actually `2 <= S n` with n=0 gives `2<=1`\
+          \ contradiction. So case n' where S n > 1, i.e. n >= 1, i.e. S n >= 2, so IH applies to `S n`\
+          \ since `2 <= S n`. Wait, IH is forall m, `2 <= m -> ...`. Applied to m = n (the predecessor\
+          \ S n's predecessor). Hmm.\n\nLet me restructure: after `induction n`, step goal is for `n =\
+          \ S n`, with IH: `forall m, m < S n -> 2 <= m -> (5^m) mod 100 = 25`? No, plain induction gives\
+          \ IH for n only: `2 <= n -> (5^Z.of_nat n) mod 100 = 25`.\n\nStep goal: `2 <= S n -> (5 ^ Z.of_nat\
+          \ (S n)) mod 100 = 25`.\n\nCases on n:\n- n = 0: `2 <= 1` contradiction. \n- n = S m: then S\
+          \ n = S (S m), `2 <= S (S m)` holds. Need `(5 ^ Z.of_nat (S (S m))) mod 100 = 25`.\n  `Z.of_nat\
+          \ (S (S m)) = Z.of_nat (S m) + 1`. `5 ^ (e+1) = 5 * 5^e`. \n  IH applies to `S m` since `2 <=\
+          \ S m` holds (m >= 0 gives S m >= 1, need >= 2; m could be 0: S m = 1, not >= 2). Hmm.\n\nThis\
+          \ nesting is getting messy. Better: prove a cleaner claim with forward form.\n\nAlternative\
+          \ approach: define claim `H : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25`. No `2 <=`\
+          \ condition needed!\n\nBase n=0: `(5 ^ Z.of_nat 2) mod 100 = 25`. Compute: `Z.of_nat 2 = 2`,\
+          \ `5^2=25`, `25 mod 100 = 25`. \n\nStep: `(5 ^ Z.of_nat (S n + 2)) mod 100 = 25`.\n`Z.of_nat\
+          \ (S n + 2) = Z.succ (Z.of_nat (n+2))`. \n`5 ^ Z.succ e = 5 * 5 ^ e` (Z.pow_succ_r needs `0\
+          \ <= e`; holds).\n`(5 * 5^e) mod 100`. Using Zmult_mod: `(a mod 100 * (b mod 100)) mod 100`\
+          \ with a=5,b=5^e.\n`(5 mod 100) = 5`. IH: `(5^e mod 100) = 25`.\nSo `(5 * 25) mod 100 = 125\
+          \ mod 100 = 25`.\n\nThen final: `(5 ^ 2005) mod 100`. `2005 = Z.of_nat (2003 + 2) = Z.of_nat\
+          \ 2005`. Hmm, need to connect `5 ^ 2005` where 2005 is a Z literal to `5 ^ Z.of_nat (2003+2)`.\
+          \ `Z.of_nat (2003+2) = Z.of_nat 2005 = 2005`. So `change (Z.of_nat (2003 + 2)) with 2005` —\
+          \ should hold by reflection. Actually `(5 ^ 2005)` and `(5 ^ Z.of_nat (2003+2))` — both 2005\
+          \ in Z. `fold`? I can `replace (Z.of_nat (2003 + 2)) with 2005 by lia.` Hmm but the goal is\
+          \ `(5 ^ 2005) mod 100 = 25`. I need to rewrite the exponent to `Z.of_nat (2003+2)`. \n\n`assert\
+          \ (Hn : 2005 = Z.of_nat (2003 + 2)) by (compute... reflexivity)`. Actually `Z.of_nat (2003+2)`\
+          \ computes to `2005`. So `change ...` or just `apply (H 2003)` after showing exponent match.\
+          \ Hmm.\n\nSimplest: `replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.` Does `2005 = Z.of_nat\
+          \ 2005` and `2003+2 = 2005` reduce by reflexivity? `2003+2` is a nat literal addition; `2033+2`...\
+          \ `2003+2` in nat computes to `2005`. `Z.of_nat (2005)` computes to 2005. So `reflexivity` should\
+          \ close it.\n\nLet me write the full proof:\n\n```\nassert (H : forall n : nat, (5 ^ Z.of_nat\
+          \ (n + 2)) mod 100 = 25).\n{ induction n.\n  - replace (Z.of_nat (0 + 2)) with 2 by lia.\n \
+          \   reflexivity.\n  - replace (Z.of_nat (S n + 2)) with (Z.succ (Z.of_nat (n + 2))) by lia.\n\
+          \    rewrite Z.pow_succ_r by lia.\n    rewrite Zmult_mod.\n    rewrite IHn.\n    replace (5\
+          \ mod 100) with 5 by reflexivity.\n    replace (5 * 25) with 125 by lia.\n    reflexivity. }\n\
+          replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.\napply H.\n```\n\nWait, in the step,\
+          \ `IHn` is `forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25`? Actually with `induction n`,\
+          \ IHn is for `n` (the predecessor) itself applied: `(5 ^ Z.of_nat (n + 2)) mod 100 = 25`. Yes.\n\
+          \nLet me check each rewrite:\n\nStep after replace exponent:\nGoal: `(5 ^ Z.succ (Z.of_nat (n\
+          \ + 2))) mod 100 = 25`.\n`rewrite Z.pow_succ_r.` needs `0 <= Z.of_nat (n+2)`. `rewrite Z.pow_succ_r\
+          \ by lia.` — but the side condition is `0 <= Z.of_nat (n+2)`. `lia` might not handle `Z.of_nat`.\
+          \ Hmm. Actually `0 <= Z.of_nat ...` is provable by positivity. Let me use `Z.pow_succ_r` with\
+          \ the goal being `5 ^ Z.succ e = 5 * 5^e`. Side condition `0 <= e`. `e = Z.of_nat (n+2)`, nonneg.\
+          \ Use `lia`? `Z.of_nat` is opaque to lia? lia might know `0 <= Z.of_nat _`? There's `Nat2Z.inj_...`,\
+          \ and `Z.of_nat` positivity lemma `Zle_0_nat` or `Nat2Z`.\n\nHmm, to be safe, use `apply Z.pow_succ_r`\
+          \ — but it needs side condition. Alternatively use `Z.pow_add_r` or `rewrite` with explicit.\
+          \ Let me instead prove the equality `5 ^ Z.succ e = 5 * 5 ^ e` via `Z.pow_succ_r`. \n\nFor side\
+          \ condition `0 <= Z.of_nat (n+2)`: there's lemma `Z.of_nat_nonneg` or `Nat2Z.inj_...`. Actually\
+          \ `Z.of_nat` nonneg is `Z.of_nat _ >= 0` by `Nat2Z.is_nonneg`? Let me just search or use `lia`\
+          \ which might handle `0 <= Z.of_nat _` since `Z.of_nat` might be in lia's supported functions?\
+          \ Often not. Safer: use the lemma `Z.pow_succ_r` with the argument `Z.of_nat (n+2)`, side condition\
+          \ `0 <= Z.of_nat (n+2)` — I can prove the side with `apply Nat2Z.is_nonneg`? Let me check names.\n\
+          \nActually simpler: avoid `Z.pow_succ_r`. Since exponents in the claim are `Z.of_nat (n+2)`,\
+          \ and I use `Z.pow` (exponent is Z), the step exponent `Z.of_nat (S n + 2) = Z.of_nat (n + 3)`.\
+          \ I can rewrite `5 ^ Z.of_nat (n+3)` ... then relate to `5 ^ Z.of_nat (n+2)`.\n\nAlternative:\
+          \ use `Z.pow_add_r`: `5 ^ (e + 1) = 5^e * 5^1`. Requires `0 <= e` and `0 <= 1`. Same nonneg\
+          \ issue.\n\nLet me handle nonneg via `Zmod`/`Nat2Z`. There's `Nat2Z_nonneg` or we can use `Zle_imp_le_bool`.\
+          \ Let me search quickly.\n\nActually, easier path: use the lemma `Z.pow_succ_r` variant that's\
+          \ unconditional? No. \n\nLet me search for `0 <= Z.of_nat`.\n\n"
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: Search (0 <= Z.of_nat _).
+          - name: SearchRocq
+            args:
+              command: Search (Z.of_nat _ >= 0).
+          - name: SearchRocq
+            args:
+              command: Check Z.pow_succ_r.
+          - name: SearchRocq
+            args:
+              command: Search (Z.of_nat (_ + _) = Z.of_nat _ + Z.of_nat _).
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 8403
+        output_tokens: 2409
+        cached_input_tokens: 3328
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 11
+    model_name: kit.deepseek-v4-flash
+    usage_info:
+      input_tokens: 8403
+      input_tokens_details:
+        cached_tokens: 3328
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 2409
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 10812
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                assert (H : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25).
+                { induction n.
+                  - replace (Z.of_nat (0 + 2)) with 2 by lia.
+                    reflexivity.
+                  - replace (Z.of_nat (S n + 2)) with (Z.succ (Z.of_nat (n + 2))) by lia.
+                    rewrite Z.pow_succ_r by lia.
+                    rewrite Zmult_mod.
+                    rewrite IHn.
+                    replace (5 mod 100) with 5 by reflexivity.
+                    replace (5 * 25) with 125 by lia.
+                    reflexivity. }
+                replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.
+                apply H.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - 'assert (H : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25).'
+          - '{ induction n.'
+          - '- replace (Z.of_nat (0 + 2)) with 2 by lia.'
+          - reflexivity.
+          - '- replace (Z.of_nat (S n + 2)) with (Z.succ (Z.of_nat (n + 2))) by lia.'
+          - rewrite Z.pow_succ_r by lia.
+          - rewrite Zmult_mod.
+          - rewrite IHn.
+          - replace (5 mod 100) with 5 by reflexivity.
+          - replace (5 * 25) with 125 by lia.
+          - reflexivity. }
+          - replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.
+          - apply H.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/mathd/numbertheory/mathd_numbertheory_198.v
+              theorem_name: mathd_numbertheory_198
+              tactics:
+                - 'assert (H : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25).'
+                - '{ induction n.'
+                - '- replace (Z.of_nat (0 + 2)) with 2 by lia.'
+                - reflexivity.
+                - '- replace (Z.of_nat (S n + 2)) with (Z.succ (Z.of_nat (n + 2))) by lia.'
+                - rewrite Z.pow_succ_r by lia.
+                - rewrite Zmult_mod.
+                - rewrite IHn.
+                - replace (5 mod 100) with 5 by reflexivity.
+                - replace (5 * 25) with 125 by lia.
+                - reflexivity. }
+                - replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.
+                - apply H.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - 'assert (H : forall n : nat, (5 ^ Z.of_nat (n + 2)) mod 100 = 25).'
+            - '{ induction n.'
+            - '- replace (Z.of_nat (0 + 2)) with 2 by lia.'
+            - reflexivity.
+            - '- replace (Z.of_nat (S n + 2)) with (Z.succ (Z.of_nat (n + 2))) by lia.'
+            - rewrite Z.pow_succ_r by lia.
+            - rewrite Zmult_mod.
+            - rewrite IHn.
+            - replace (5 mod 100) with 5 by reflexivity.
+            - replace (5 * 25) with 125 by lia.
+            - reflexivity. }
+            - replace 2005 with (Z.of_nat (2003 + 2)) by reflexivity.
+            - apply H.
+          finished: true
+          probe: null
+          auto_finished: false

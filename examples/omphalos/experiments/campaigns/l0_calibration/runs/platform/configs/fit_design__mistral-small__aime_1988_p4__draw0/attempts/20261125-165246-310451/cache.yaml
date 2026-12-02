@@ -1,0 +1,2823 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1988_p4 :
+              forall (n : nat) (a : nat -> R),
+              (forall k, (k < n)%nat -> Rabs (a k) < 1) ->
+              sum_f_R0 (fun k => Rabs (a k)) (pred n) = 19 + Rabs (sum_f_R0 (fun k => a k) (pred n)) ->
+              (20 <= n)%nat.
+            ```
+
+            ## Informal statement
+
+            Suppose that $|x_i| < 1$ for $i = 1, 2, \dots, n$.  Suppose further that
+               $
+               |x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n|.
+               $
+               What is the smallest possible value of $n$? Show that it is 020.
+
+            ## Informal proof sketch
+
+            Since $|x_i| < 1$ then
+
+               $|x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n| < n.$
+
+               So $n \ge 20$. We now just need to find an example where $n = 20$: suppose $x_{2k-1}
+               = \frac{19}{20}$ and $x_{2k} = -\frac{19}{20}$; then on the left hand side we have
+               $\left|\frac{19}{20}\right| + \left|-\frac{19}{20}\right| + \dots +
+               \left|-\frac{19}{20}\right| = 20\left(\frac{19}{20}\right) = 19$. On the right hand
+               side, we have $19 + \left|\frac{19}{20} - \frac{19}{20} + \dots -
+               \frac{19}{20}\right| = 19 + 0 = 19$, and so the equation can hold for $n = 020$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.mistral-small-4-119b-a8b
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          We use the inequality `|sum| <= sum|` from real numbers, combined with the
+          hypothesis that each `|a k| < 1`.
+          ```rocq
+          intros n a Ha.
+          assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+          nra.
+          ```
+        tool_calls: []
+    budget:
+      values:
+        cached_input_tokens: 0
+        input_tokens: 3841
+        num_completions: 1
+        num_requests: 1
+        output_tokens: 121
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.mistral-small-4-119b-a8b
+    usage_info:
+      cost: null
+      input_tokens: 3841
+      input_tokens_details:
+        audio_tokens: null
+        cached_tokens: 0
+        cached_tokens_details: null
+        cached_tokens_per_turn: []
+        image_tokens: null
+        input_tokens_per_turn: []
+        text_tokens: null
+        video_tokens: null
+      output_tokens: 121
+      output_tokens_details:
+        audio_tokens: null
+        output_tokens_per_turn: []
+        reasoning_tokens: 0
+        text_tokens: null
+        tool_output_tokens: 0
+        tool_output_tokens_per_turn: []
+      total_tokens: 3962
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros n a Ha.
+                assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+                nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros n a Ha.
+          - 'assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n))
+            by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).'
+          - nra.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/aime/aime_1988_p4.v
+              theorem_name: aime_1988_p4
+              tactics:
+                - intros n a Ha.
+                - 'assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred
+                  n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).'
+                - nra.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 1
+          failing_tactic: 'assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a
+            k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).'
+          error_message: '(-32003, "Coq: Syntax error: '')'' expected after [ltac_expr] (in [ltac_expr]).")'
+          remaining_goals:
+            - "n  : nat\na  : nat -> R\nHa  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1\n|-sum_f_R0 (fun k :\
+              \ nat => Rabs (a k)) (Init.Nat.pred n) =\n19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred\
+              \ n)) -> \n(20 <= n)%nat"
+          proof_so_far:
+            - intros n a Ha.
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1988_p4 :
+              forall (n : nat) (a : nat -> R),
+              (forall k, (k < n)%nat -> Rabs (a k) < 1) ->
+              sum_f_R0 (fun k => Rabs (a k)) (pred n) = 19 + Rabs (sum_f_R0 (fun k => a k) (pred n)) ->
+              (20 <= n)%nat.
+            ```
+
+            ## Informal statement
+
+            Suppose that $|x_i| < 1$ for $i = 1, 2, \dots, n$.  Suppose further that
+               $
+               |x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n|.
+               $
+               What is the smallest possible value of $n$? Show that it is 020.
+
+            ## Informal proof sketch
+
+            Since $|x_i| < 1$ then
+
+               $|x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n| < n.$
+
+               So $n \ge 20$. We now just need to find an example where $n = 20$: suppose $x_{2k-1}
+               = \frac{19}{20}$ and $x_{2k} = -\frac{19}{20}$; then on the left hand side we have
+               $\left|\frac{19}{20}\right| + \left|-\frac{19}{20}\right| + \dots +
+               \left|-\frac{19}{20}\right| = 20\left(\frac{19}{20}\right) = 19$. On the right hand
+               side, we have $19 + \left|\frac{19}{20} - \frac{19}{20} + \dots -
+               \frac{19}{20}\right| = 19 + 0 = 19$, and so the equation can hold for $n = 020$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We use the inequality `|sum| <= sum|` from real numbers, combined with the
+              hypothesis that each `|a k| < 1`.
+              ```rocq
+              intros n a Ha.
+              assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+              nra.
+              ```
+        - role: user
+          content: "Your previous proof did not close the goal.\n\n- **Failing tactic** (index 1 in your\
+            \ script): `assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs\
+            \ (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply\
+            \ Rabs_pos_lt).`\n- **Rocq error**:\n\n  \"\"\"\n  (-32003, \"Coq: Syntax error: ')' expected\
+            \ after [ltac_expr] (in [ltac_expr]).\")\n  \"\"\"\n\n- **Tactics that succeeded before the\
+            \ failure**:\n  1. `intros n a Ha.`\n- **Goals remaining at the point of failure**:\n  ```\n\
+            \  n  : nat\na  : nat -> R\nHa  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1\n|-sum_f_R0\
+            \ (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =\n19 + Rabs (sum_f_R0 (fun k : nat => a k)\
+            \ (Init.Nat.pred n)) -> \n(20 <= n)%nat\n  ```\n\nRevise the whole proof body and reply with\
+            \ one fenced code block in the\nsame format as before.\n"
+          is_feedback: true
+      options:
+        model: kit.mistral-small-4-119b-a8b
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          We needn't even unfold the sum: apply the triangle inequality, then
+          derive `n > 19` directly from the given equality and the strict bound
+          per term.
+          ```rocq
+          intros n a Ha H.
+          assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+            apply Rabs_sum_le_sum_f_R0.
+            intros k Hk.
+            specialize (Ha k Hk).
+            apply Rle_lt_trans with 1.
+            - apply Rabs_pos_lt.
+            - lia.
+          }.
+          nra.
+          ```
+        tool_calls: []
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4310
+        output_tokens: 143
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 7
+    model_name: kit.mistral-small-4-119b-a8b
+    usage_info:
+      input_tokens: 4310
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 143
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 4453
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros n a Ha H.
+                assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                  apply Rabs_sum_le_sum_f_R0.
+                  intros k Hk.
+                  specialize (Ha k Hk).
+                  apply Rle_lt_trans with 1.
+                  - apply Rabs_pos_lt.
+                  - lia.
+                }.
+                nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros n a Ha H.
+          - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.'
+          - intros k Hk.
+          - specialize (Ha k Hk).
+          - apply Rle_lt_trans with 1.
+          - '- apply Rabs_pos_lt.'
+          - '- lia.'
+          - '}.'
+          - nra.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/aime/aime_1988_p4.v
+              theorem_name: aime_1988_p4
+              tactics:
+                - intros n a Ha H.
+                - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply
+                  Rabs_sum_le_sum_f_R0.'
+                - intros k Hk.
+                - specialize (Ha k Hk).
+                - apply Rle_lt_trans with 1.
+                - '- apply Rabs_pos_lt.'
+                - '- lia.'
+                - '}.'
+                - nra.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 1
+          failing_tactic: 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n))
+            by { apply Rabs_sum_le_sum_f_R0.'
+          error_message: '(-32003, "Coq: Syntax error: [ltac_expr level 3] expected after ''by'' (in [by_tactic]).")'
+          remaining_goals:
+            - |-
+              n  : nat
+              a  : nat -> R
+              Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+              H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+              19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+              |-(20 <= n)%nat
+          proof_so_far:
+            - intros n a Ha H.
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1988_p4 :
+              forall (n : nat) (a : nat -> R),
+              (forall k, (k < n)%nat -> Rabs (a k) < 1) ->
+              sum_f_R0 (fun k => Rabs (a k)) (pred n) = 19 + Rabs (sum_f_R0 (fun k => a k) (pred n)) ->
+              (20 <= n)%nat.
+            ```
+
+            ## Informal statement
+
+            Suppose that $|x_i| < 1$ for $i = 1, 2, \dots, n$.  Suppose further that
+               $
+               |x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n|.
+               $
+               What is the smallest possible value of $n$? Show that it is 020.
+
+            ## Informal proof sketch
+
+            Since $|x_i| < 1$ then
+
+               $|x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n| < n.$
+
+               So $n \ge 20$. We now just need to find an example where $n = 20$: suppose $x_{2k-1}
+               = \frac{19}{20}$ and $x_{2k} = -\frac{19}{20}$; then on the left hand side we have
+               $\left|\frac{19}{20}\right| + \left|-\frac{19}{20}\right| + \dots +
+               \left|-\frac{19}{20}\right| = 20\left(\frac{19}{20}\right) = 19$. On the right hand
+               side, we have $19 + \left|\frac{19}{20} - \frac{19}{20} + \dots -
+               \frac{19}{20}\right| = 19 + 0 = 19$, and so the equation can hold for $n = 020$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We use the inequality `|sum| <= sum|` from real numbers, combined with the
+              hypothesis that each `|a k| < 1`.
+              ```rocq
+              intros n a Ha.
+              assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+              nra.
+              ```
+        - role: user
+          content: "Your previous proof did not close the goal.\n\n- **Failing tactic** (index 1 in your\
+            \ script): `assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs\
+            \ (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply\
+            \ Rabs_pos_lt).`\n- **Rocq error**:\n\n  \"\"\"\n  (-32003, \"Coq: Syntax error: ')' expected\
+            \ after [ltac_expr] (in [ltac_expr]).\")\n  \"\"\"\n\n- **Tactics that succeeded before the\
+            \ failure**:\n  1. `intros n a Ha.`\n- **Goals remaining at the point of failure**:\n  ```\n\
+            \  n  : nat\na  : nat -> R\nHa  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1\n|-sum_f_R0\
+            \ (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =\n19 + Rabs (sum_f_R0 (fun k : nat => a k)\
+            \ (Init.Nat.pred n)) -> \n(20 <= n)%nat\n  ```\n\nRevise the whole proof body and reply with\
+            \ one fenced code block in the\nsame format as before.\n"
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We needn't even unfold the sum: apply the triangle inequality, then
+              derive `n > 19` directly from the given equality and the strict bound
+              per term.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1.
+                - apply Rabs_pos_lt.
+                - lia.
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 1 in your script): `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, "Coq: Syntax error: [ltac_expr level 3] expected after 'by' (in [by_tactic]).")
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+      options:
+        model: kit.mistral-small-4-119b-a8b
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          The earlier `by` block was malformed. State the inequality explicitly first, then prove it in its own block.
+          ```rocq
+          intros n a Ha H.
+          assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+            apply Rabs_sum_le_sum_f_R0.
+            intros k Hk.
+            specialize (Ha k Hk).
+            apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+          }.
+          nra.
+          ```
+        tool_calls: []
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4779
+        output_tokens: 127
+        cached_input_tokens: 3312
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 7
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 8
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 9
+    model_name: kit.mistral-small-4-119b-a8b
+    usage_info:
+      input_tokens: 4779
+      input_tokens_details:
+        cached_tokens: 3312
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 127
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 4906
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros n a Ha H.
+                assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                  apply Rabs_sum_le_sum_f_R0.
+                  intros k Hk.
+                  specialize (Ha k Hk).
+                  apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+                }.
+                nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros n a Ha H.
+          - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.'
+          - intros k Hk.
+          - specialize (Ha k Hk).
+          - apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+          - '}.'
+          - nra.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/aime/aime_1988_p4.v
+              theorem_name: aime_1988_p4
+              tactics:
+                - intros n a Ha H.
+                - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply
+                  Rabs_sum_le_sum_f_R0.'
+                - intros k Hk.
+                - specialize (Ha k Hk).
+                - apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+                - '}.'
+                - nra.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 1
+          failing_tactic: 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n))
+            by { apply Rabs_sum_le_sum_f_R0.'
+          error_message: '(-32003, "Coq: Syntax error: [ltac_expr level 3] expected after ''by'' (in [by_tactic]).")'
+          remaining_goals:
+            - |-
+              n  : nat
+              a  : nat -> R
+              Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+              H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+              19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+              |-(20 <= n)%nat
+          proof_so_far:
+            - intros n a Ha H.
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1988_p4 :
+              forall (n : nat) (a : nat -> R),
+              (forall k, (k < n)%nat -> Rabs (a k) < 1) ->
+              sum_f_R0 (fun k => Rabs (a k)) (pred n) = 19 + Rabs (sum_f_R0 (fun k => a k) (pred n)) ->
+              (20 <= n)%nat.
+            ```
+
+            ## Informal statement
+
+            Suppose that $|x_i| < 1$ for $i = 1, 2, \dots, n$.  Suppose further that
+               $
+               |x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n|.
+               $
+               What is the smallest possible value of $n$? Show that it is 020.
+
+            ## Informal proof sketch
+
+            Since $|x_i| < 1$ then
+
+               $|x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n| < n.$
+
+               So $n \ge 20$. We now just need to find an example where $n = 20$: suppose $x_{2k-1}
+               = \frac{19}{20}$ and $x_{2k} = -\frac{19}{20}$; then on the left hand side we have
+               $\left|\frac{19}{20}\right| + \left|-\frac{19}{20}\right| + \dots +
+               \left|-\frac{19}{20}\right| = 20\left(\frac{19}{20}\right) = 19$. On the right hand
+               side, we have $19 + \left|\frac{19}{20} - \frac{19}{20} + \dots -
+               \frac{19}{20}\right| = 19 + 0 = 19$, and so the equation can hold for $n = 020$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We use the inequality `|sum| <= sum|` from real numbers, combined with the
+              hypothesis that each `|a k| < 1`.
+              ```rocq
+              intros n a Ha.
+              assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+              nra.
+              ```
+        - role: user
+          content: "Your previous proof did not close the goal.\n\n- **Failing tactic** (index 1 in your\
+            \ script): `assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs\
+            \ (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply\
+            \ Rabs_pos_lt).`\n- **Rocq error**:\n\n  \"\"\"\n  (-32003, \"Coq: Syntax error: ')' expected\
+            \ after [ltac_expr] (in [ltac_expr]).\")\n  \"\"\"\n\n- **Tactics that succeeded before the\
+            \ failure**:\n  1. `intros n a Ha.`\n- **Goals remaining at the point of failure**:\n  ```\n\
+            \  n  : nat\na  : nat -> R\nHa  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1\n|-sum_f_R0\
+            \ (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =\n19 + Rabs (sum_f_R0 (fun k : nat => a k)\
+            \ (Init.Nat.pred n)) -> \n(20 <= n)%nat\n  ```\n\nRevise the whole proof body and reply with\
+            \ one fenced code block in the\nsame format as before.\n"
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We needn't even unfold the sum: apply the triangle inequality, then
+              derive `n > 19` directly from the given equality and the strict bound
+              per term.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1.
+                - apply Rabs_pos_lt.
+                - lia.
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 1 in your script): `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, "Coq: Syntax error: [ltac_expr level 3] expected after 'by' (in [by_tactic]).")
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              The earlier `by` block was malformed. State the inequality explicitly first, then prove it in its own block.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 1 in your script): `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, "Coq: Syntax error: [ltac_expr level 3] expected after 'by' (in [by_tactic]).")
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+      options:
+        model: kit.mistral-small-4-119b-a8b
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          Fix the tactic syntax by removing the malformed `by {` block and
+          proving the inequality in a separate `assert` without an inline tactic
+          clause.
+          ```rocq
+          intros n a Ha H.
+          assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).
+          { apply Rabs_sum_le_sum_f_R0.
+            intros k Hk.
+            specialize (Ha k Hk).
+            apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+          }.
+          nra.
+          ```
+        tool_calls: []
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 5233
+        output_tokens: 136
+        cached_input_tokens: 4896
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 7
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 8
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 9
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 10
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 11
+    model_name: kit.mistral-small-4-119b-a8b
+    usage_info:
+      input_tokens: 5233
+      input_tokens_details:
+        cached_tokens: 4896
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 136
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 5369
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros n a Ha H.
+                assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).
+                { apply Rabs_sum_le_sum_f_R0.
+                  intros k Hk.
+                  specialize (Ha k Hk).
+                  apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+                }.
+                nra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros n a Ha H.
+          - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).'
+          - '{ apply Rabs_sum_le_sum_f_R0.'
+          - intros k Hk.
+          - specialize (Ha k Hk).
+          - apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+          - '}.'
+          - nra.
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/valid/aime/aime_1988_p4.v
+              theorem_name: aime_1988_p4
+              tactics:
+                - intros n a Ha H.
+                - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).'
+                - '{ apply Rabs_sum_le_sum_f_R0.'
+                - intros k Hk.
+                - specialize (Ha k Hk).
+                - apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+                - '}.'
+                - nra.
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: false
+          failing_index: 2
+          failing_tactic: '{ apply Rabs_sum_le_sum_f_R0.'
+          error_message: '(-32003, ''Coq: The variable Rabs_sum_le_sum_f_R0 was not found in the current environment.'')'
+          remaining_goals:
+            - |-
+              n  : nat
+              a  : nat -> R
+              Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+              H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+              19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+              |-Rabs (sum_f_R0 a (Init.Nat.pred n)) <=
+              sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n)
+            - |-
+              n  : nat
+              a  : nat -> R
+              Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+              H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+              19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+              Hsum  : Rabs (sum_f_R0 a (Init.Nat.pred n)) <=
+              sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n)
+              |-(20 <= n)%nat
+          proof_so_far:
+            - intros n a Ha H.
+            - 'assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).'
+          finished: false
+          probe: null
+          auto_finished: false
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1988_p4 :
+              forall (n : nat) (a : nat -> R),
+              (forall k, (k < n)%nat -> Rabs (a k) < 1) ->
+              sum_f_R0 (fun k => Rabs (a k)) (pred n) = 19 + Rabs (sum_f_R0 (fun k => a k) (pred n)) ->
+              (20 <= n)%nat.
+            ```
+
+            ## Informal statement
+
+            Suppose that $|x_i| < 1$ for $i = 1, 2, \dots, n$.  Suppose further that
+               $
+               |x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n|.
+               $
+               What is the smallest possible value of $n$? Show that it is 020.
+
+            ## Informal proof sketch
+
+            Since $|x_i| < 1$ then
+
+               $|x_1| + |x_2| + \dots + |x_n| = 19 + |x_1 + x_2 + \dots + x_n| < n.$
+
+               So $n \ge 20$. We now just need to find an example where $n = 20$: suppose $x_{2k-1}
+               = \frac{19}{20}$ and $x_{2k} = -\frac{19}{20}$; then on the left hand side we have
+               $\left|\frac{19}{20}\right| + \left|-\frac{19}{20}\right| + \dots +
+               \left|-\frac{19}{20}\right| = 20\left(\frac{19}{20}\right) = 19$. On the right hand
+               side, we have $19 + \left|\frac{19}{20} - \frac{19}{20} + \dots -
+               \frac{19}{20}\right| = 19 + 0 = 19$, and so the equation can hold for $n = 020$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We use the inequality `|sum| <= sum|` from real numbers, combined with the
+              hypothesis that each `|a k| < 1`.
+              ```rocq
+              intros n a Ha.
+              assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply Rabs_pos_lt).
+              nra.
+              ```
+        - role: user
+          content: "Your previous proof did not close the goal.\n\n- **Failing tactic** (index 1 in your\
+            \ script): `assert (Hsum : Rabs (sum_f_R0 (fun k => a k) (pred n)) <= sum_f_R0 (fun k => Rabs\
+            \ (a k)) (pred n)) by (apply Rabs_sum_le_sum_f_R0; intro k Hk; specialize (Ha k Hk); apply\
+            \ Rabs_pos_lt).`\n- **Rocq error**:\n\n  \"\"\"\n  (-32003, \"Coq: Syntax error: ')' expected\
+            \ after [ltac_expr] (in [ltac_expr]).\")\n  \"\"\"\n\n- **Tactics that succeeded before the\
+            \ failure**:\n  1. `intros n a Ha.`\n- **Goals remaining at the point of failure**:\n  ```\n\
+            \  n  : nat\na  : nat -> R\nHa  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1\n|-sum_f_R0\
+            \ (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =\n19 + Rabs (sum_f_R0 (fun k : nat => a k)\
+            \ (Init.Nat.pred n)) -> \n(20 <= n)%nat\n  ```\n\nRevise the whole proof body and reply with\
+            \ one fenced code block in the\nsame format as before.\n"
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              We needn't even unfold the sum: apply the triangle inequality, then
+              derive `n > 19` directly from the given equality and the strict bound
+              per term.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1.
+                - apply Rabs_pos_lt.
+                - lia.
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 1 in your script): `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, "Coq: Syntax error: [ltac_expr level 3] expected after 'by' (in [by_tactic]).")
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              The earlier `by` block was malformed. State the inequality explicitly first, then prove it in its own block.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+                apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 1 in your script): `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by { apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, "Coq: Syntax error: [ltac_expr level 3] expected after 'by' (in [by_tactic]).")
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Fix the tactic syntax by removing the malformed `by {` block and
+              proving the inequality in a separate `assert` without an inline tactic
+              clause.
+              ```rocq
+              intros n a Ha H.
+              assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).
+              { apply Rabs_sum_le_sum_f_R0.
+                intros k Hk.
+                specialize (Ha k Hk).
+                apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+              }.
+              nra.
+              ```
+        - role: user
+          content: |
+            Your previous proof did not close the goal.
+
+            - **Failing tactic** (index 2 in your script): `{ apply Rabs_sum_le_sum_f_R0.`
+            - **Rocq error**:
+
+              """
+              (-32003, 'Coq: The variable Rabs_sum_le_sum_f_R0 was not found in the current environment.')
+              """
+
+            - **Tactics that succeeded before the failure**:
+              1. `intros n a Ha H.`  2. `assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)).`
+            - **Goals remaining at the point of failure**:
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            |-Rabs (sum_f_R0 a (Init.Nat.pred n)) <=
+            sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n)
+              ```
+              ```
+              n  : nat
+            a  : nat -> R
+            Ha  : forall k : nat, (k < n)%nat -> Rabs (a k) < 1
+            H  : sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n) =
+            19 + Rabs (sum_f_R0 (fun k : nat => a k) (Init.Nat.pred n))
+            Hsum  : Rabs (sum_f_R0 a (Init.Nat.pred n)) <=
+            sum_f_R0 (fun k : nat => Rabs (a k)) (Init.Nat.pred n)
+            |-(20 <= n)%nat
+              ```
+
+            Revise the whole proof body and reply with one fenced code block in the
+            same format as before.
+          is_feedback: true
+      options:
+        model: kit.mistral-small-4-119b-a8b
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          The correct triangle-inequality lemma in the Reals module is `Rabs_sum_le_sum_Rabs`, not `Rabs_sum_le_sum_f_R0`.
+          ```rocq
+          intros n a Ha H.
+          assert (Hsum : Rabs (sum_f_R0 a (pred n)) <= sum_f_R0 (fun k => Rabs (a k)) (pred n)) by {
+            apply Rabs_sum_le_sum_Rabs.
+            intros k Hk.
+            specialize (Ha k Hk).
+            apply Rle_lt_trans with 1; [apply Rabs_pos_lt|lia].
+          }.
+          nra.
+          ```
+        tool_calls:
+          - name: __fetch_user_feedback__
+            args:
+              message_index: 15
+        finish_reason: tool_calls
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 5881
+        output_tokens: 151
+        cached_input_tokens: 5360
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 6
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 7
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 8
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 9
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 10
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 11
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 12
+      - level: info
+        message: user_message_sent_as_tool_call_output
+        metadata:
+          user_msg_index: 13
+    model_name: kit.mistral-small-4-119b-a8b
+    usage_info:
+      input_tokens: 5881
+      input_tokens_details:
+        cached_tokens: 5360
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 151
+      output_tokens_details:
+        reasoning_tokens: 0
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 6032
+      cost: null

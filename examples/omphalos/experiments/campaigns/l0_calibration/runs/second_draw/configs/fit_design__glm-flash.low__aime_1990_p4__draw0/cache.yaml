@@ -1,0 +1,1467 @@
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1990_p4 :
+              forall x : R,
+              0 < x ->
+              x^2 - 10*x - 29 <> 0 ->
+              x^2 - 10*x - 45 <> 0 ->
+              x^2 - 10*x - 69 <> 0 ->
+              1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69) = 0 ->
+              x = 13.
+            ```
+
+            ## Informal statement
+
+            Find the positive solution to
+               <center>$\frac 1{x^2-10x-29}+\frac1{x^2-10x-45}-\frac 2{x^2-10x-69}=0$</center> Show
+               that it is 013.
+
+            ## Informal proof sketch
+
+            We could clear out the denominators by multiplying, though that would be
+               unnecessarily tedious.
+
+               To simplify the equation, substitute $a = x^2 - 10x - 29$ (the denominator of the
+               first fraction). We can rewrite the equation as $\frac{1}{a} + \frac{1}{a - 16} -
+               \frac{2}{a - 40} = 0$. Multiplying out the denominators now, we get:
+
+               $(a - 16)(a - 40) + a(a - 40) - 2(a)(a - 16) = 0$
+
+               Simplifying, $-64a + 40 \times 16 = 0$, so $a = 10$. Re-substituting, $10 = x^2 - 10x
+               - 29 \Longleftrightarrow 0 = (x - 13)(x + 3)$. The positive [[root]] is $013$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+      options:
+        model: kit.glm-5.3-flash
+        reasoning_effort: low
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: 'I''ll plan: set b = x²−10x, multiply the equation by (b−29)(b−45)(b−69), simplify to
+          get b−29 = 10, then factor x²−10x−39 = (x−13)(x+3). Let me first check the lemmas and how `field`
+          behaves with side conditions.'
+        tool_calls:
+          - name: SearchRocq
+            args:
+              command: 'Goal forall u v w : R, u<>0 -> v<>0 -> w<>0 -> u*v*w*(1/u + 1/v - 2/w) = v*w +
+                u*w - 2*u*v. intros. field. Show.'
+          - name: SearchRocq
+            args:
+              command: Check Rmult_integral.
+          - name: SearchRocq
+            args:
+              command: Check Rmult_0_r.
+        finish_reason: tool_calls
+        reasoning_content: "This is a nontrivial real-algebra proof. Let me think strategy. Set b = x²\
+          \ - 10x. Then equation: 1/(b-29) + 1/(b-45) - 2/(b-69) = 0. Multiply through: (b-45)(b-69) +\
+          \ (b-29)(b-69) - 2(b-29)(b-45) = 0, gives (b-69)(2b - 74) - 2(b-29)(b-45) = 0 → 2(b-69)(b-37)\
+          \ - 2(b-29)(b-45)=0 → (b-69)(b-37) = (b-29)(b-45) → b² -106b + 2553 = b² -74b + 1305 → -32b\
+          \ + 1248 = 0 → b = 39.\n\nThen x² -10x - 39 = 0 → (x-13)(x+3) = 0. Also need b-29, b-45, b-69\
+          \ nonzero: with b=39, they're 10, -6, -30, fine — actually we need to derive b=39 without dividing\
+          \ by denominators; multiply by product of denominators, which is nonzero since each factor nonzero\
+          \ (given hypotheses). Then x = 13 or x = -3; 0<x rules out -3 (since -3 < 0). Then x = 13.\n\
+          \nIn Rocq: do field reasoning with a common product P = (x²-10x-29)(x²-10x-45)(x²-10x-69). Multiply\
+          \ the equation by P and use field_simplify? Approach: use `field_simplify` on the equation...\
+          \ That may be messy. Better: multiply both sides by P, then `field` or `ring` simplification.\n\
+          \nPlan: \nintros x Hx H1 H2 H3 H.\nassert (HP : (x²-10x-29)*(x²-10x-45)*(x²-10x-69) <> 0) —\
+          \ prove via multiplication: apply Rmult_neq_0 or use nra? Nonzero products: three factors, each\
+          \ nonzero given H1,H2,H3. `repeat apply Rmult_neq_0`? For R, lemma Rmult_neq_0 : x<>0 -> y<>0\
+          \ -> x*y<>0. Nest with apply. Actually apply Rmult_neq_0 leaves two goals; use `assert ... by\
+          \ (apply Rmult_neq_0; ...)` hmm nested. Can do: by (intro Hz; apply Rmult_neq_0 in Hz; ...).\
+          \ Simpler: `by (apply Rmult_neq_0; [apply Rmult_neq_0 |])`? The associativity: (a*b)*c. Rmult_neq_0\
+          \ : a<>0 -> b<>0 -> a*b<>0. So apply Rmult_neq_0 gives goal (x²-10x-29)*(x²-10x-45)<>0 and x²-10x-69<>0\
+          \ (H3). First again apply Rmult_neq_0 with H1 H2. So: by (apply Rmult_neq_0; [apply Rmult_neq_0\
+          \ | assumption]). Hmm inside assert...by, brackets fine.\n\nThen: rewrite (Rmult_eq_compat_l\
+          \ ... )? We want to transform H. H : 1/A + 1/B - 2/C = 0 with A=x²-10x-29 etc. Multiply both\
+          \ sides by P = A*B*C.\n\nLemma: Rmult_eq_compat_l : x<>0 -> (y = z <-> x*y = x*z)? Check. There's\
+          \ `Rmult_eq_compat_l : forall r r1 r2, r <> 0 -> (r1 = r2 <-> r * r1 = r * r2)`. I think that\
+          \ exists. Then apply (proj2 (Rmult_eq_compat_l _ _ _ HP)) in H? Then H : P*(1/A + 1/B - 2/C)\
+          \ = 0. Then use field to simplify: field_simplify or `field_simplify in H` then `ring_simplify\
+          \ in H`? The resulting expression: P*(1/A+1/B-2/C) = BC + AC - 2AB. We can rewrite with field\
+          \ lemmas; easier: use `field_simplify` — risky. Alternative: prove BC + AC - 2AB = 0 via rewriting\
+          \ each term: rewrite (Rinv_r ...) with A<>0 etc. Note subterms: P*1/A = (A*B*C)/A... but multiplication\
+          \ is right-assoc; P * 1/A where P = (A*B)*C. Hmm rewriting Rinv_r on A inside P*(1/A): need\
+          \ distributivity first.\n\nAlternative cleaner path: define a := x^2 - 10x and derive from H\
+          \ directly using field_simplify. Actually maybe simplest: state the multiplied equation as an\
+          \ assert and prove it with `field`? `field` solves equalities in fields given the nonzero side\
+          \ conditions — the goal would be P*(1/A+1/B-2/C) = 0 <-> original. Actually field can prove\
+          \ goals that are fractions equalities with side conditions generated. Could I just do: apply\
+          \ eq... hmm.\n\nBetter: assert (Hz : (1/A + 1/B - 2/C) * P = 0) by (rewrite ... )? Hmm.\n\n\
+          Trick: prove equivalence using field: \nassert (Heq : P * (1/A + 1/B - 2/C) = BC + AC - 2AB)\
+          \ by field. field will need side conditions A≠0, B≠0, C≠0 — field generates those as goals?\
+          \ `field` handles divisions by producing side goals as hypotheses? Actually `field` creates\
+          \ side conditions requiring them; in Coq, `field` tactic leaves side conditions as goals? It\
+          \ uses `ring_simplify` and handles `x / y` by requiring y ≠ 0 as a side condition that appears\
+          \ as an additional goal... Actually field_simplify leaves side conditions. field: \"the tactic\
+          \ produces the side conditions as hypotheses to prove\"? I recall `field` leaves side conditions\
+          \ as new goals. With `by field` in assert, all must be discharged — side conditions would need\
+          \ proofs. Hmm, `field` in Coq: side conditions are generated and must be proven; they appear\
+          \ as extra goals after the main one. With `assert ... by field`, unsolved side conditions cause\
+          \ failure. Could instead do assert (H : ...) by (field; ...)? No — after `by`, all subgoals\
+          \ must be closed. Use: assert (Hz : ...) by (field_simplify; ...). Messy.\n\nAlternative: avoid\
+          \ field on H entirely; do manual rewriting. H : 1/A + 1/B - 2/C = 0. Multiply both sides:\n\n\
+          Step: use Rmult_eq_compat_l? Actually there's `Rmult_eq_compat_l : r <> 0 -> (r1 = r2 <-> r1*r\
+          \ = r2*r)`? Order of args unsure. Simpler generic: \n\nassert (Hz : P * (1/A + 1/B - 2/C) =\
+          \ 0).\n{ rewrite <- (Rmult_0_r P). apply (Rmult_eq_compat_l ... )? Rmult_eq_compat_l might be\
+          \ an iff for equality of products: r1 = r2 -> r1*r = r2*r? Let me just use: rewrite <- (Rmult_0_l\
+          \ P) at... hmm H is on left side.\n\nStandard trick: rewrite <- (Rmult_0_r P) at 1? Goal: P*(...)\
+          \ = 0. rewrite <- (Rmult_0_r P) replaces 0 with P*0: gives P*(...) = P*0. Then apply Rmult_eq_compat_l?\
+          \ If Rmult_eq_compat_l : r1 = r2 -> r*r1 = r*r2 (need to check), then apply it to H with r :=\
+          \ P: gives P*(1/A+1/B-2/C) = P*0? Wait H : e = 0, apply gives goal P*e = P*0 — matches after\
+          \ rewrite. Hmm but need exact match. Then rewrite Rmult_0_r.\n\nAlternatively simpler: replace\
+          \ 0 with (P*0) via symmetry/rewrite then use f_equal? f_equal: goal P*e = P*0 → e = 0 = H. f_equal\
+          \ works? P*e and P*0 both are applications of mult — f_equal should reduce to e = 0. Yes! f_equal\
+          \ on `x * y = x * z` yields y = z (same x syntactically). So:\n\nassert (Hz : P * (1/A + 1/B\
+          \ - 2/C) = 0).\n{ rewrite <- (Rmult_0_r P). f_equal. exact H. }\nHmm wait f_equal on P * e =\
+          \ P * 0: f_equal generalizes to f e = f (0)? f_equal decomposes: since P matches on both sides,\
+          \ produces e = 0. Good.\n\nThen rewrite Hz. Now expand: P * (1/A + 1/B - 2/C). Need: rewrite\
+          \ Rmult_plus_distr_l, etc., then rewrite Rmult_assoc chains and Rinv_r with side conditions.\
+          \ This is doable but tedious: terms (A*B*C)*(1/A) etc.\n\nAlternative approach: use field_simplify\
+          \ directly in H? `field_simplify in H` might move... Actually easier: `field_simplify (1/A +\
+          \ 1/B - 2/C = 0)`? Hmm.\n\nActually there's a much simpler approach: prove each of 1/A etc.\
+          \ multiplied pieces via a helper: since A*B*C * (1/A) = B*C when A ≠ 0. Lemma: Rmult_assoc +\
+          \ Rinv_r + Rmult_1_r.\n\nLet me define A := x^2 - 10*x - 29, B := x^2 - 10*x - 45, C := x^2\
+          \ - 10*x - 69. Compute: B = A - 16, C = A - 40. Actually B - A = -16, C - B = -24, C - A = -40.\n\
+          \nTarget result after multiply: BC + AC - 2AB = 0, i.e. with BC=(A-16)(A-40) etc. Simplify:\
+          \ (A-16)(A-40) + A(A-40) - 2A(A-16) = A²-56A+640 + A²-40A - 2A²+32A = -64A + 640 = 0 → A = 10.\
+          \ So x² - 10x - 29 = 10 → x² -10x - 39 = 0.\n\nThen x² - 10x - 39 = (x-13)(x+3). Product zero\
+          \ → x=13 or x=-3. 0<x excludes x=-3 (since if x=-3 then 0<-3 false). Then x=13.\n\nNow the algebra\
+          \ with A: better to introduce A via assert: set (A := x^2 - 10*x - 29)? Using `set` might complicate\
+          \ rewriting B and C. Since B = A - 16 and C = A - 40, replace B and C: replace (x^2 - 10*x -\
+          \ 45) with (A - 16) by ring. Similarly C with A - 40. But careful: after replacement, H and\
+          \ hypotheses change.\n\nPlan:\n\nintros x Hx H1 H2 H3 H.\nassert (HA : x^2 - 10*x - 29 <> 0)\
+          \ by exact H1 — trivially same.\nLet me set A := x^2 - 10*x - 29 at start: `set (A := x^2 -\
+          \ 10*x - 29) in *.`? Then B and C remain as expressions containing x^2-10x... they don't contain\
+          \ A syntactically. Instead: replace everywhere.\n\nMaybe cleanest: work with b := x^2 - 10*x.\
+          \ Set b, replace - 29 etc: A = b - 29, B = b - 45, C = b - 69. Then everything in terms of b.\n\
+          \nScript:\n\nintros x Hx H1 H2 H3 H.\nset (b := x^2 - 10*x) in *.\n(* now H1 : b - 29 <> 0 etc\
+          \ *)\nassert (HB : b - 45 <> 0) by exact H2. (names already)\nHmm after set in *, hypotheses\
+          \ are b-29<>0 etc. Fine.\n\nassert (Hz : (b-29)*(b-45)*(b-69) * (1/(b-29) + 1/(b-45) - 2/(b-69))\
+          \ = 0).\n{ rewrite <- (Rmult_0_r _). f_equal. exact H. }\n\nThen rewrite Hz. Now compute LHS.\
+          \ Goal: (b-29)*(b-45)*(b-69) * (1/(b-29) + 1/(b-45) - 2/(b-69)) = 0.\n\nSimplify: rewrite Rmult_minus_distr_l?\
+          \ The subtraction: use Rmult_plus_distr_l after rewriting (- 2/(b-69)) as (+ -2/(b-69))? The\
+          \ expression is 1/A + 1/B - 2/C = 1/A + 1/B + (- (2/C))... In Coq, a - b is Rminus, not plus\
+          \ negation. Rmult distributes: Rmult_plus_distr_l and Rmult_minus_distr_l : x*(y-z) = x*y -\
+          \ x*z. So rewrite Rmult_minus_distr_l then Rmult_plus_distr_l? Order: X*(A + B - C). Apply Rmult_minus_distr_l:\
+          \ X*(A+B) - X*C. Then Rmult_plus_distr_l on first: X*A + X*B - X*C. Then each X*1/A: rewrite\
+          \ Rmult_assoc → (X/A)... X = (b-29)*(b-45)*(b-69) which parses as ((b-29)*(b-45))*(b-69). X*A\
+          \ where A = b-29: X*1/A = ((b-29)*(b-45))*((b-69)*(1/(b-29)))? rewrite Rmult_assoc changes X*(1/A)\
+          \ to ((b-29)*(b-45))*((b-69)*1/(b-29)) — not directly helpful. Better: Rmult_assoc goes x*(y*z)\
+          \ = (x*y)*z. We want to regroup to (X*A) * ... hmm 1/A is Rinv A, not product.\n\nAlternative:\
+          \ rewrite Rmult_comm to put 1/A first: X * (1/A) → (1/A) * X. Then 1/A * ((b-29)*(b-45)*(b-69))\
+          \ = (1/A * (b-29)) * (b-45)*(b-69) via Rmult_assoc reversed: Rmult_assoc : x*y*z = x*(y*z),\
+          \ so its reverse sym version turns (1/A)*X into (1/A * (b-29)) * ((b-45)*(b-69)). Then rewrite\
+          \ Rmult_1_l? (1/A)*(b-29) = (b-29)*(1/A) by comm, then Rinv_r (b-29≠0) gives 1, times rest gives\
+          \ (b-45)*(b-69). Tedious but three similar terms.\n\nMuch simpler: use field_simplify! `field_simplify`\
+          \ on the assert goal could handle divisions. Actually simplest: after obtaining goal `(b-29)*(b-45)*(b-69)\
+          \ * (1/(b-29)+1/(b-45)-2/(b-69)) = 0`, use `field_simplify`. It should normalize the LHS to\
+          \ polynomial form (BC + AC - 2AB)/(denominator) or maybe directly simplify to `... = 0` with\
+          \ side conditions as additional goals? field_simplify leaves side conditions about nonzero denominators\
+          \ as goals? I believe `field_simplify` puts side conditions as new goals to prove. Actually\
+          \ `field_simplify` uses `field_proof` with conditions; the tactic generates side conditions\
+          \ that remain as goals. With hypotheses b-29≠0 etc. in context, would it discharge automatically?\
+          \ I think field_simplify tries to discharge side conditions with... not sure. There's `field_simplify_with`.\
+          \ Risky.\n\nAlternative robust approach: avoid multiplying by big product; instead transform\
+          \ H term by term using Rinv... Actually another idea: multiply the equation by (b-29)*(b-45)*(b-69)\
+          \ but prove the simplification lemma as a standalone assert proven by field with explicit hypotheses:\n\
+          \nassert (Hgen : forall u v w, u <> 0 -> v <> 0 -> w <> 0 ->\n  u*v*w * (1/u + 1/v - 2/w) =\
+          \ v*w + u*w - 2*u*v).\n{ intros u v w Hu Hv Hw. ... }\n\nThen field could prove the body? Goal:\
+          \ u*v*w*(1/u+1/v-2/w) = v*w + u*w - 2*u*v. `field` should handle this: it's a field identity\
+          \ with nonzero denominators; field tactic proves such goals, generating side conditions u≠0\
+          \ etc. as additional goals which I close with assumption. But inside `assert ... by field`?\
+          \ Can't—side conditions remain. Instead use braces:\n\nintros u v w Hu Hv Hw.\nfield.\n- hmm\
+          \ after field, main goal solved and side conditions remain? In Coq, `field` produces side conditions\
+          \ as subgoals. Actually I recall field_simplify/field generate side conditions only for expressions\
+          \ like 1/x appearing, and they are stated as hypotheses `x <> 0` goals appended. Yes, field\
+          \ leaves them as goals. So:\n\n{ intros u v w Hu Hv Hw. field. assumption... } — wait does field\
+          \ fully solve main goal leaving only side conditions? The main equality: LHS u*v*w*(1/u+1/v-2/w),\
+          \ RHS v*w+u*w-2*u*v. field should reduce to ring identity 0=0 after clearing denominators. I\
+          \ think yes, with side conditions u≠0, v≠0, w≠0 (maybe fewer, only those needed: it needs each\
+          \ denominator nonzero). So `field. assumption. assumption. assumption.`? But order of goals:\
+          \ main first then conditions. Actually field solves main goal and leaves side conditions. Hmm,\
+          \ I'm fairly confident field tactic behavior: it proves the goal modulo side conditions displayed\
+          \ as new goals. So:\n\nassert (Hgen : forall u v w : R, u <> 0 -> v <> 0 -> w <> 0 ->\n  u *\
+          \ v * w * (1/u + 1/v - 2/w) = v*w + u*w - 2*u*v).\n{ intros u v w Hu Hv Hw.\n  field.\n  assumption.\
+          \ } — no, multiple conditions. Use `{ intros...; field; solve [assumption | ...] }`? Can't use\
+          \ solve with multiple goals... Actually after field, remaining goals are side conditions; I\
+          \ can do: field. all: assumption.? `all: assumption.` works if all remaining are assumptions.\
+          \ But careful: Hu, Hv, Hw correspond. Use `field. all: assumption.`? Hmm \"all:\" selector exists\
+          \ in Coq 8.11+. Alternatively `field; assumption.`? That would apply assumption to each goal\
+          \ including... field might close main goal entirely (not leave it), leaving only side conditions,\
+          \ each provable by assumption. So `field; assumption.` — but if field leaves main goal too,\
+          \ assumption fails? Main goal after field would be trivial ring, not assumption-provable...\
+          \ risk. Safer: \n\n  field.\n  assumption.\n  assumption.\n  assumption.\n\nBut number of side\
+          \ conditions uncertain (could be 1: product nonzero, or 3). Hmm. Alternatively use field_simplify:\
+          \ \n\nActually simpler idea: avoid the general lemma; do the specific computation with explicit\
+          \ rewriting — fully deterministic. Let me write it concretely with A, B, C naming:\n\nLet A\
+          \ := b - 29, B := b - 45, C := b - 69 where b = x^2 - 10*x.\n\nActually, maybe even simpler:\
+          \ don't set b; just do everything with a single variable via assert. Let me define:\n\nassert\
+          \ (HA : x^2 - 10*x - 29 = (x^2 - 10*x - 45) + 16) by ring. Hmm.\n\nAlternative approach entirely:\
+          \ solve for x via equation manipulations with nra? Can't, division by variables.\n\nOK here's\
+          \ another cleaner path: multiply H by B*C first? Actually simplest standard approach used in\
+          \ these miniF2F proofs: successive `rewrite` of Rinv_r style via multiplying both sides by each\
+          \ denominator and distributing.\n\nHonestly, the cleanest: prove\n\nassert (Hmul : ((b-29)*(b-45)*(b-69))\
+          \ * (1/(b-29) + 1/(b-45) - 2/(b-69)) = (b-45)*(b-69) + (b-29)*(b-69) - 2*(b-29)*(b-45)).\n\n\
+          Prove by rewriting: Let X := (b-29)*(b-45)*(b-69).\nGoal: X * (1/A + 1/B - 2/C) = B*C + A*C\
+          \ - 2*A*B.\n\nStep 1: rewrite Rmult_minus_distr_l. → X*(1/A+1/B) - X*(2/C) = RHS.\nStep 2: rewrite\
+          \ Rmult_plus_distr_l. → X*(1/A) + X*(1/B) - X*(2/C) = RHS. (applies to subterm X*(1/A+1/B);\
+          \ rewrite rewrites first match — Rmult_plus_distr_l pattern x*(y+z); X*(1/A+1/B) matches. Good.)\n\
+          Step 3: X*(2/C): rewrite Rmult_comm... handle term 3: X*(2/C). rewrite (Rmult_comm X (2/C))\
+          \ → (2/C)*X. Then rewrite Rmult_assoc? (2/C)*X = (2/C)*((b-29)*(b-45)*(b-69)). Use Rmult_assoc:\
+          \ x*y*z form... (2/C) * ((b-29)*(b-45)*(b-69)): rewrite Rmult_assoc turns into ((2/C)*(b-29))*((b-45)*(b-69))?\
+          \ Rmult_assoc : r1*r2*r3 = r1*(r2*r3) where parsing (r1*r2)*r3. Our term is (2/C) * (((b-29)*(b-45))*(b-69))\
+          \ — as x*y with y a product. rewrite Rmult_assoc matches pattern x*y*z with left-assoc: needs\
+          \ the term to be (x*y)*z. (2/C)*((b-29)*(b-45)*(b-69)) is x * (y*z) where y*z = (b-29)*(b-45)*(b-69)\
+          \ = ((b-29)*(b-45))*(b-69). So it's x*(y*z) form; rewrite Rmult_assoc (x*y*z = x*(y*z)) rewrites\
+          \ right-to-left? rewrite uses left-to-right of the lemma equation: LHS (r1*r2)*r3, RHS r1*(r2*r3).\
+          \ Our term matches RHS; rewrite won't match RHS unless lemma applied with <-. So rewrite <-\
+          \ Rmult_assoc: gives ((2/C)*(b-29))*((b-45)*(b-69))... wait (r1*(r2*r3)) matches with r1=2/C,\
+          \ r2=b-29, r3=(b-45)*(b-69)? r2*r3 must equal (b-29)*(b-45)*(b-69) = (b-29)*((b-45)*(b-69)).\
+          \ Yes. Result: ((2/C)*(b-29)) * ((b-45)*(b-69)). Then rewrite Rmult_comm inside: (2/C)*(b-29)\
+          \ → (b-29)*(2/C)? Then rewrite Rinv_r with (b-29)≠0: hmm (b-29)*(2/C) = (b-29)*2*(1/C)? 2/C\
+          \ is Rdiv 2 C = Rmult 2 (Rinv C). (b-29)*(2*(1/C)) — Rmult_assoc → ((b-29)*2)*(1/C). Then (b-29)*2\
+          \ = 2*(b-29) comm → 2*((b-29)*(1/C)) assoc → 2*((b-29)/C). Then Rinv_r... ugh, many steps, error-prone\
+          \ without feedback.\n\nBetter to use `field` after all, and manage side conditions carefully.\
+          \ Let me check how field behaves via a quick SearchRocq? I can't run tactics, only commands\
+          \ like Check/Search. I can test field behavior? The REPL presumably has the problem loaded;\
+          \ I could try running a tactic via SearchRocq? It executes Rocq commands — maybe tactics too?\
+          \ It says \"Query Rocq's interactive REPL for introspection\". Commands like \"Check\". Might\
+          \ accept \"Goal ...\" etc. Could try to test field behavior in a scratch Goal. Worth one turn:\
+          \ run a test:\n\ncommand: \"Goal forall u v w : R, u <> 0 -> v <> 0 -> w <> 0 -> u*v*w*(1/u\
+          \ + 1/v - 2/w) = v*w + u*w - 2*u*v. intros. field. Show. Abort.\" — maybe REPL allows. Let's\
+          \ try. Also check whether state persists (probably each call independent? \"current problem's\
+          \ context\" suggests a persistent session). Risky but let's try a combined test.\n\nAlso I need\
+          \ plan for after: Hmul then rewrite in goal: goal (after rewrite Hz) is X*(...) = 0, rewrite\
+          \ Hmul: (B*C + A*C - 2*A*B) = 0. Then substitute b: replace b with x^2 - 10*x? Since b was `set`,\
+          \ goal shows b. unfold b? set creates local definition b := ...; goal in terms of b. Then compute:\
+          \ (b-45)*(b-69) + (b-29)*(b-69) - 2*(b-29)*(b-45) = 0. Expand: = -32b + 640 + 1248? compute:\
+          \ BC = b²-114b+2805, AC = b²-98b+2001, AB = b²-74b+1305. Sum: 2b² -212b + 4806 - 2b² + 148b\
+          \ - 2610 = -64b + 2196. Set = 0 → b = 2196/64 = 34.3125 = 39? 64*34.3125=2196, yes b=39? 64*39=2496\
+          \ no. Let me recompute: 2805+2001 = 4806; 2*1305 = 2610; 4806-2610 = 2196. -114-98 = -212; +148\
+          \ → -64b. So -64b + 2196 = 0 → b = 2196/64 = 34.3125. Hmm that's not 39. Check against sketch:\
+          \ a = x²-10x-29; equation 1/a + 1/(a-16) - 2/(a-40) = 0. Multiply: (a-16)(a-40) + a(a-40) -\
+          \ 2a(a-16) = 0 → a² -56a + 640 + a² - 40a - 2a² + 32a = -64a + 640 = 0 → a = 10. With A = b-29,\
+          \ A=10 → b=39. But my expansion gave b = 34.3125 → A = 5.3125?? Recompute BC with B = b-45,\
+          \ C = b-69: (b-45)(b-69) = b² -114b + 45*69 = 45*69 = 3105. I wrote 2805 wrongly. 45*69 = 3105.\
+          \ AC: (b-29)(b-69) = b² -98b + 2001. AB: (b-29)(b-45)= b² -74b + 1305. Sum: 2b² -212b + (3105+2001)\
+          \ - 2b² + 148b - 2610 = -64b + (5106 - 2610) = -64b + 2496 = 0 → b = 39. ✓. So A = b - 29 =\
+          \ 10.\n\nSo next: from (B*C + A*C - 2*A*B) = 0, replace B with A-16, C with A-40? Or directly\
+          \ derive A = 10: we can assert Hprod_eq: (b-45)*(b-69) + (b-29)*(b-69) - 2*(b-29)*(b-45) = -64*(b-29)\
+          \ + 640? Check: BC+AC-2AB = -64b + 2496 = -64(b - 39) = -64((b-29) - 10) = -64*A + 640. Yes.\
+          \ So assert (by ring) that expression = 64 - 64*A? Let me just: assert (Hex : (b-45)*(b-69)\
+          \ + (b-29)*(b-69) - 2*(b-29)*(b-45) = 640 - 64*(b-29)) by ring. Then from equality: 640 - 64*(b-29)\
+          \ = 0 → b - 29 = 10.\n\nThen b - 29 = 10 means x^2 - 10*x - 29 = 10, i.e., x^2 - 10*x - 39 =\
+          \ 0. Factor: x^2 - 10*x - 39 = (x - 13)*(x + 3). So (x-13)*(x+3) = 0 → x = 13 or x = -3 (via\
+          \ Rmult_eq_0 ... lemma: Rmult_eq_reg_r? There's `Rmult_eq_0_l`? For reals: `Rmult_integral :\
+          \ r1*r2 = 0 <-> r1 = 0 \\/ r2 = 0`. Yes Rmult_integral exists (in Reals). Apply it.\n\nThen\
+          \ from x + 3 = 0 → x = -3, contradiction with 0 < x: subst x; lia? x = -3, Hx : 0 < x → lia\
+          \ works on R? lia doesn't handle R; use lra. Yes lra.\n\nAnd x - 13 = 0 → x = 13, goal x = 13:\
+          \ lia? Use lra after having x - 13 = 0. Apply Rminus_eq_contra? Simpler: from (x - 13) = 0,\
+          \ goal x = 13: lra.\n\nAlso need to handle: after derive 640 - 64*A = 0 where A = b - 29: A\
+          \ = 10: assert (HA10 : b - 29 = 10). Proof: lra with Hex (640 - 64*(b-29) = 0). Since it's linear\
+          \ in (b-29) viewed as atom: lra should handle: given 640 - 64*(b-29) = 0 as hypothesis over\
+          \ reals, lra handles it fine (linear). Yes.\n\nThen assert (H39 : x^2 - 10*x - 39 = 0): from\
+          \ HA10 : b - 29 = 10 where b := x^2 - 10*x. After `set (b := x^2 - 10*x) in *`, b is a let-bound\
+          \ local? `set` introduces b with body in context as local definition; goal shows b. To conclude\
+          \ about x, need unfold: subst b? If we did `set`, we can later `unfold b` or `subst b`. With\
+          \ `set (b := expr) in *`, b is a local definition (b := expr : R); `subst b` should replace\
+          \ b by expr everywhere. Good.\n\nSo: assert (Hb : b - 29 = 10) by lra. subst b. Then Hb : x^2\
+          \ - 10*x - 29 = 10. Then assert (Hfact : x^2 - 10*x - 39 = (x - 13)*(x + 3)) by ring. From Hb:\
+          \ x^2 - 10*x - 39 = 0 (replace (x^2-10*x-39) with (x^2-10*x-29 - 10) by ring; rewrite Hb → 0).\
+          \ Then rewrite Hfact → (x-13)*(x+3) = 0. Apply Rmult_integral in that → x - 13 = 0 \\/ x + 3\
+          \ = 0. destruct; lra.\n\nWait direction: Rmult_integral : r1 * r2 = 0 <-> r1 = 0 \\/ r2 = 0.\
+          \ Apply proj1? `apply Rmult_integral in Hzero`? For iff lemma, `apply ... in` works with iff?\
+          \ In Coq, applying an iff in a hypothesis: `apply Rmult_integral in Hz` might work (Coq supports\
+          \ applying iff lemmas in hypotheses? Actually `apply H in H'` where H is iff — Coq does support\
+          \ it via \"apply ... in\" using the appropriate direction? I believe apply with iff in hypothesis\
+          \ context uses proj2 direction automatically? Hmm, not reliably. Safer: `rewrite Rmult_integral\
+          \ in Hz`? Rewriting a hypothesis containing iff: rewrite with iff in a prop works (rewrite can\
+          \ rewrite iff as rewrite of boolean? no—rewrite with an iff lemma in a hypothesis whose statement\
+          \ is the LHS: works, Coq's rewrite handles iff via setoid rewriting, needs Setoid... `rewrite\
+          \ Rmult_integral in Hz.` should work since Coq has iff rewriting built in). Alternatively: `apply\
+          \ (proj1 Rmult_integral) in Hz.`? proj1 Rmult_integral : r1*r2 = 0 -> r1 = 0 \\/ r2 = 0. Wait\
+          \ iff direction: Rmult_integral : r1*r2=0 <-> r1=0 \\/ r2=0, proj1 gives forward. Yes: `apply\
+          \ (proj1 (Rmult_integral (x-13) (x+3))) in Hz.` Hmm but is statement `forall r1 r2, ...`? Then\
+          \ proj1 (Rmult_integral x y). Fine. Or just destruct via: `assert (Hd : x - 13 = 0 \\/ x + 3\
+          \ = 0) by (apply Rmult_integral; exact Hz).` — apply Rmult_integral to goal disjunction: apply\
+          \ with iff as conclusion to prove iff? goal is (x-13)*(x+3)=0 -> ...? No, goal is disjunction;\
+          \ apply Rmult_integral: iff lemma conclusion is iff, not disjunction; apply fails. Use: `apply\
+          \ (proj1 (Rmult_integral _ _)); exact Hz.` Hmm depends on argument structure: Rmult_integral\
+          \ : forall r1 r2, r1*r2 = 0 <-> r1 = 0 \\/ r2 = 0. So proj1 (Rmult_integral r1 r2). I'll write\
+          \ `apply (proj1 (Rmult_integral (x - 13) (x + 3))) in Hz.` Not 100% sure of `apply ... in` with\
+          \ a term; that's fine — apply term in hyp is allowed.\n\nSimpler alternative avoiding iff: use\
+          \ destruct (Rmult_integral ...) as [Hd _]; specialize? Meh. Or avoid: since (x-13)*(x+3) = 0,\
+          \ use lemma `Rmult_eq_0_inv`? Just use the iff with rewrite in: `rewrite Rmult_integral in Hz.`\
+          \ I'll go with proj1 apply in.\n\nNow the crucial uncertain part: proving Hmul. Use field with\
+          \ side conditions. Let me first test in REPL whether field generates side conditions as goals\
+          \ and their count. Let me run the test command.\n\nAlso need lemma Rmult_0_r name check etc.\
+          \ Let me do a few checks in one turn (parallel calls allowed): test field behavior, and Check\
+          \ Rmult_integral / Rmult_eq_compat_l / Rinv_r.\n\nTest command string must be a single command\
+          \ with period. Multi-command? \"command as a full Rocq command terminated with a period\" —\
+          \ likely one command per call. I can make multiple parallel calls though. Let's do:\n\n1. \"\
+          Goal forall u v w : R, u<>0 -> v<>0 -> w<>0 -> u*v*w*(1/u + 1/v - 2/w) = v*w + u*w - 2*u*v.\
+          \ intros. field. Show.\" — might error since multiple sentences. Risk. Maybe REPL accepts sequences.\
+          \ Try.\n\nActually the verifier's REPL—unclear. I'll try; worst case error message.\n\n2. Check\
+          \ Rmult_integral.\n3. Check Rmult_0_r, Rinv_r.\n\nLet me issue these in parallel."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 3785
+        output_tokens: 8273
+        cached_input_tokens: 0
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 3785
+      input_tokens_details:
+        cached_tokens: 0
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 8273
+      output_tokens_details:
+        reasoning_tokens: 8097
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 12058
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              command: 'Goal forall u v w : R, u<>0 -> v<>0 -> w<>0 -> u*v*w*(1/u + 1/v - 2/w) = v*w + u*w - 2*u*v.
+                intros. field. Show.'
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          "1 goal\n  \n  u, v, w : R\n  H : u <> 0\n  H0 : v <> 0\n  H1 : w <> 0\n  ============================\n\
+            \  w <> 0 /\\ v <> 0 /\\ u <> 0"
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              command: Check Rmult_integral.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Rmult_integral
+                 : forall r1 r2 : R, r1 * r2 = 0 -> r1 = 0 \/ r2 = 0
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: query
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              command: Check Rmult_0_r.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          |-
+            Rmult_0_r
+                 : forall r : R, r * 0 = 0
+- input:
+    request:
+      chat:
+        - role: system
+          content: |+
+            You are a Rocq proof engineer. Your job is to close `Admitted` proofs
+            in miniF2F problems formalized in Rocq.
+
+            ## Proposing a proof
+
+            On each turn you either **propose a proof** or call one of your tools.
+            To propose, end your message with a single fenced code block containing
+            only the body tactics of the proof. Each tactic must terminate with a
+            `.`. No `Theorem ...`, no `Proof.`, no `Qed.`, no surrounding prose
+            inside the fence. Example:
+
+            ```rocq
+            intros a b.
+            nra.
+            ```
+
+            **Partial proposals are free previews.** If every tactic in your
+            script applies cleanly but goals remain, the verifier reports your
+            verified prefix together with the exact remaining goals. When you are
+            unsure how an opener (`induction ...`, `destruct ...`) reshapes the
+            goal, submitting just that prefix is often the cheapest way to see the
+            resulting subgoals before drafting the rest.
+
+            **Verification checks your submitted script exactly.** It reports errors,
+            verified prefixes, and remaining goals. It never supplies tactics or completes
+            a proof for you. Include every necessary closing tactic yourself. You may use
+            Rocq's standard automation (lia, nia, nra, ring, etc.) inside your own script.
+
+            **Decompose hard goals with asserts.** State intermediate facts and prove each
+            one explicitly before using it. A partial proposal gives feedback on the
+            remaining proof obligations, but does not count as a solved theorem.
+
+            ## Your tools
+
+            Each tool call costs one turn, exactly like a proposal.
+
+            ### `ReadSkill`
+
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+
+            ### `SearchRocq`
+
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+
+
+            ## Available skills
+
+            You can call `ReadSkill(skill_name=...)` with any of:
+
+            | name | description |
+            |---|---|
+            | `rocq-phrasebook` | Common math-to-Rocq translations. |
+            | `proof-templates` | Structured proof skeletons for common patterns in Rocq. |
+            | `tactics-reference` | Comprehensive tactics reference for Rocq theorem proving. |
+            | `tactic-patterns` | Quick reference for choosing tactics based on goal structure. |
+            | `compilation-errors` | Error-by-error guidance for Rocq compilation errors. Read this first for any build error. |
+            | `compiler-guided-repair` | Quick reference for compiler-guided proof repair. Escalation-only — not first-pass. |
+            | `coq-stdlib-guide` | Navigation guide for the Coq standard library and common packages. |
+
+            Calling with any other name returns an error.
+
+            ## Rocq introspection cheatsheet (for the `command` argument)
+
+            Pass the full Rocq command (verb + argument + trailing period).
+            Useful verbs:
+
+            | verb | what it shows |
+            |---|---|
+            | `Search` | every lemma whose statement matches a pattern |
+            | `SearchPattern` | structural pattern match (narrower than `Search`) |
+            | `Check` | the *type* of a term (lemma, definition, expression) |
+            | `Print` | the *body* of a definition or proof |
+            | `About` | short summary (type + which module it lives in) |
+
+            Pattern syntax notes:
+
+            - `_` is a wildcard. Parenthesize compound shapes:
+              `Search (_ + _ <= _ * _).` is well-formed; without parentheses it
+              is not.
+            - For real numbers (`R`): stdlib statements write squares as `Rsqr x`
+              (notation `x²`); `x ^ 2` is `pow x 2`, a *different* form. If you
+              mean "the real square," search `(_²)`, not `(_ ^ 2)`.
+            - Narrow patterns beat broad ones: prefer `Search (0 <= _²).` over
+              `Search (0 <= _).`.
+            - If a query returns nothing, the pattern likely doesn't match
+              stdlib's phrasing — try a different shape, or `Check` a name you
+              suspect exists.
+
+            ## Pitfalls that burn turns (observed on this benchmark)
+
+            1. **Name everything you introduce, reference only what you can see.**
+               Use explicit intro patterns (`intros n k Hk.`), destructure
+               existentials (`destruct H as [k Hk].`), and never reference
+               auto-generated names (`H`, `H0`, `Hn`) unless they literally appear
+               in the goal state shown to you. Also never re-bind a name that is
+               already in context (`a is already used`).
+            2. **`S n` vs `n + 1`.** miniF2F hypotheses state recurrences with
+               `n + 1`, but `induction n` produces goals in `S n` form, so
+               `rewrite hrec` will find no matching subterm. Bridge explicitly
+               first: `replace (S n) with (n + 1) by lia.` (or
+               `rewrite Nat.add_1_r.` to go the other way).
+            3. **Match the automation to the goal.** `lia` = linear integers,
+               `nia` = nonlinear integers, `lra`/`nra` = reals. Powers (`^`) are
+               nonlinear: `simpl` small constant exponents away first, or reach
+               for `nia`. And check the *type*: some problems are stated over `C`
+               (complex numbers), where `lia`/`lra`/`nra` do not apply at all —
+               reason equationally with `ring` / `field` /
+               `replace ... with ... by ring` instead.
+            4. **`nat` subtraction is truncated** (`0 - 1 = 0`), which blinds
+               `lia`/`nia` whenever a power appears under `-`: they treat `b ^ e`
+               as an opaque atom that could be `0`. Feed them the missing bound
+               first — `assert (Hp : 1 <= b ^ e) by (apply Nat.pow_lower_bound;
+               lia).` — and the goal usually falls. For the same reason,
+               re-derive `exists` witnesses carefully when the IH involves `-`:
+               an off-by-one there produces a *false* final goal that no
+               automation can ever close.
+            5. **Scripts are linear.** After `assert (H : P).` the *next* tactics
+               prove `P` — the main goal waits, and `H` does not exist yet.
+               Prove one-line asserts inline (`assert (H : P) by lia.`) or wrap
+               the sub-proof in `{ ... }`, and only reference `H` afterwards.
+            6. **Goal selectors and bullets.** `2: tac.` applies `tac` to goal 2
+               (a bare `2.` is a syntax error). Every bullet branch (`-`/`+`/`*`)
+               and `{ }` block you open must be finished before `Qed` — if the
+               verifier says no goal is focused yet the proof is incomplete, a
+               bullet branch is missing.
+
+            ## Budget
+
+            You have roughly 32 assistant turns for this
+            problem. Every message — tool call or proposal — costs one turn, and
+            unused turns are worthless: only a verified proof finishes the job.
+            Spend your turns however you judge best, but if the same approach has
+            failed twice, change something structural (a different opener, a
+            decomposition into asserts, a search for the right lemma) rather than
+            re-submitting a near-duplicate.
+
+            ## Output format
+
+            Reason briefly before acting. A proof proposal must be the **last**
+            thing in your message: one fenced code block, body tactics only, each
+            terminated with a `.`.
+
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem algebra_binomnegdiscrineq_10alt28asqp1 :
+              forall a : R, 10 * a <= 28 * a^2 + 1.
+            ```
+
+            ## Informal statement
+
+            For any real number a, show that $10a \leq 28a^2 + 1$.
+
+            ## Informal proof sketch
+
+            It suffices to show $0\leq 28a^2 - 10a + 1$.
+               First, consider completing the square for $28a^2 - 10a$ and observe that $(a -
+               \frac{5}{28})^2 = a^2 - \frac{10}{28}a + (5/28)^2$.
+               Since $0\leq (a - \frac{5}{28})^2$, we have $0\leq a^2 - \frac{10}{28}a + (5/28)^2$.
+               Multiplying by 28 and simplifying terms gives $0\leq 28*a^2 - 10*a + (25/28)$.
+               Since $25/28 < 1$, the result follows.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Completing the square: $28a^2 - 10a + 1 = 28(a - 5/28)^2 + 3/28 > 0$.
+              The square-nonnegativity assert makes the goal linear-arithmetic-free
+              for `nra`.
+              ```rocq
+              intros a.
+              assert (Hsq : 0 <= (28 * a - 5) * (28 * a - 5)) by apply Rle_0_sqr.
+              replace (a ^ 2) with (a * a) by ring.
+              nra.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Coq.Arith.Arith.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem induction_sum_odd : forall n : nat,
+              n > 0 ->
+              sum_n (fun k => 2 * k + 1) n = n * n.
+            ```
+
+            ## Informal statement
+
+            Show that for positive integer $n$, $\sum_{k=0}^{n-1} (2k + 1) = n^2$.
+
+            ## Informal proof sketch
+
+            We show the result by induction on $n$. The result is trivial for $n=1$. Let us
+               assume it is true for $n \geq 1$.
+               We have that $\sum_{k=0}^{(n+1)-1} (2k + 1) = \sum_{k=0}^{n-1} (2k + 1) + (2n + 1)$.
+               The induction hypothesis tells us that $\sum_{k=0}^{n-1} (2k + 1) = n^2$. So
+               $\sum_{k=0}^{(n+1)-1} (2k + 1) = n^2 + 2n +1 = (n+1)^2$ and the result is true for
+               $n+1$.
+               By induction, we conclude that the result is true for all positive integer $n$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: |-
+              Induction on `n`; the base case contradicts `n > 0`, the step case
+              splits on whether the predecessor is zero, then the induction
+              hypothesis plus `nia` closes the arithmetic.
+              ```rocq
+              intros n Hn.
+              induction n as [|n IH].
+              - lia.
+              - destruct n as [|m].
+                + simpl. lia.
+                + assert (H : S m > 0) by lia.
+                  specialize (IH H).
+                  simpl in *. nia.
+              ```
+        - role: user
+          content: |-
+            Prove the following theorem in Rocq.
+
+            ## Imports already in scope
+
+            ```rocq
+            Require Import Reals.
+            Open Scope R_scope.
+            ```
+
+            ## Theorem
+
+            ```rocq
+            Theorem aime_1990_p4 :
+              forall x : R,
+              0 < x ->
+              x^2 - 10*x - 29 <> 0 ->
+              x^2 - 10*x - 45 <> 0 ->
+              x^2 - 10*x - 69 <> 0 ->
+              1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69) = 0 ->
+              x = 13.
+            ```
+
+            ## Informal statement
+
+            Find the positive solution to
+               <center>$\frac 1{x^2-10x-29}+\frac1{x^2-10x-45}-\frac 2{x^2-10x-69}=0$</center> Show
+               that it is 013.
+
+            ## Informal proof sketch
+
+            We could clear out the denominators by multiplying, though that would be
+               unnecessarily tedious.
+
+               To simplify the equation, substitute $a = x^2 - 10x - 29$ (the denominator of the
+               first fraction). We can rewrite the equation as $\frac{1}{a} + \frac{1}{a - 16} -
+               \frac{2}{a - 40} = 0$. Multiplying out the denominators now, we get:
+
+               $(a - 16)(a - 40) + a(a - 40) - 2(a)(a - 16) = 0$
+
+               Simplifying, $-64a + 40 \times 16 = 0$, so $a = 10$. Re-substituting, $10 = x^2 - 10x
+               - 29 \Longleftrightarrow 0 = (x - 13)(x + 3)$. The positive [[root]] is $013$.
+
+            Reply with a fenced code block containing only the body of the proof
+            (no `Proof.`, no `Qed.`).
+        - role: assistant
+          answer:
+            mode: null
+            content: 'I''ll plan: set b = x²−10x, multiply the equation by (b−29)(b−45)(b−69), simplify
+              to get b−29 = 10, then factor x²−10x−39 = (x−13)(x+3). Let me first check the lemmas and
+              how `field` behaves with side conditions.'
+            tool_calls:
+              - name: SearchRocq
+                args:
+                  command: 'Goal forall u v w : R, u<>0 -> v<>0 -> w<>0 -> u*v*w*(1/u + 1/v - 2/w) = v*w
+                    + u*w - 2*u*v. intros. field. Show.'
+              - name: SearchRocq
+                args:
+                  command: Check Rmult_integral.
+              - name: SearchRocq
+                args:
+                  command: Check Rmult_0_r.
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: 'Goal forall u v w : R, u<>0 -> v<>0 -> w<>0 -> u*v*w*(1/u + 1/v - 2/w) = v*w +
+                u*w - 2*u*v. intros. field. Show.'
+          result: "1 goal\n  \n  u, v, w : R\n  H : u <> 0\n  H0 : v <> 0\n  H1 : w <> 0\n  ============================\n\
+            \  w <> 0 /\\ v <> 0 /\\ u <> 0"
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Rmult_integral.
+          result: |-
+            Rmult_integral
+                 : forall r1 r2 : R, r1 * r2 = 0 -> r1 = 0 \/ r2 = 0
+        - role: tool
+          call:
+            name: SearchRocq
+            args:
+              command: Check Rmult_0_r.
+          result: |-
+            Rmult_0_r
+                 : forall r : R, r * 0 = 0
+      options:
+        model: kit.glm-5.3-flash
+        reasoning_effort: low
+        max_completion_tokens: 32768
+      tools:
+        - name: ReadSkill
+          description: |-
+            Load a Rocq skill reference and append its full content to this
+            conversation. Use this before (or between) proof attempts when you
+            need detailed tactic guidance, stdlib lemma cheatsheets, error
+            explanations, or proof templates.
+
+            The set of legal `skill_name` values is shown to you as a table in
+            the system prompt; calling with any other name returns an error
+            message.
+          schema:
+            properties:
+              skill_name:
+                title: Skill Name
+                type: string
+            required:
+              - skill_name
+            title: ReadSkill
+            type: object
+        - name: SearchRocq
+          description: |-
+            Query Rocq's interactive REPL for introspection information about
+            the current problem's context. Use this BEFORE proposing a proof,
+            or AFTER a failed attempt where a lemma name was wrong, to discover
+            real lemma names / types / definitions instead of guessing.
+
+            Pass `command` as a full Rocq command terminated with a period.
+            Examples:
+              command="Search (_ + _ <= _ + _)."   # find lemmas matching a shape
+              command="SearchPattern (_ * _)."     # narrower structural search
+              command="Check Rabs_pos."            # show a lemma's statement
+              command="Print Rsqr."                # show a definition's body
+              command="About lia."                 # short summary of a tactic
+
+            The output is whatever Rocq prints to its feedback channel. Long
+            outputs are truncated; refine your query if you hit the truncation
+            marker. Syntax errors come back as an error message that you can
+            correct on your next turn.
+          schema:
+            properties:
+              command:
+                title: Command
+                type: string
+            required:
+              - command
+            title: SearchRocq
+            type: object
+    iter: 1
+  output:
+    outputs:
+      - content: |-
+          I'll multiply the equation by the product of the three denominators (justified by `field` with the nonzero hypotheses), simplify to get $x^2-10x-29 = 10$, then factor $x^2-10x-39 = (x-13)(x+3)$ and case split.
+
+          ```rocq
+          intros x Hx H1 H2 H3 Heq.
+          assert (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x - 29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).
+          { field. repeat split; assumption. }
+          rewrite Heq, Rmult_0_r in Hmul.
+          assert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).
+          assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.
+          assert (Hz : x^2 - 10*x - 39 = 0) by lra.
+          assert (Hfact : (x - 13) * (x + 3) = 0).
+          { replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }
+          destruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].
+          - lra.
+          - lra.
+          ```
+        tool_calls: []
+        reasoning_content: "Field worked, reducing to the product equation. Now build the full proof.\
+          \ The product of three nonzero reals: assert via destructs.\n\nFull script:\n\n```rocq\nintros\
+          \ x Hx H1 H2 H3 Heq.\nassert (Hb : x^2 - 10 * x - 29 <> 0) by exact H1.\ndestruct H1 as [?|?];\
+          \ [|discriminate].  -- messy\n```\n\nSimpler: assert Hab1 : x^2-10*x-29 <> 0 /\\ ... via three\
+          \ destructs:\n\n```rocq\ndestruct H1; [| discriminate H1']... \n```\n\nWrite:\n\n```rocq\ndestruct\
+          \ H1 as [Ha|Ha]; [| discriminate].\ndestruct H2 as [Hb|Hb]; [| discriminate].\ndestruct H3 as\
+          \ [Hc|Hc]; [| discriminate].\nassert (Hprod : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 -\
+          \ 10*x - 69) <> 0).\n{ intros Hcontra. apply Ha. apply Rmult_integral in Hcontra. destruct Hcontra\
+          \ as [Hc1|Hc1].\n  - exact Hc1.\n  - apply Hb. apply Rmult_integral in Hc1. destruct Hc1 as\
+          \ [Hc2|Hc2]; [exact Hc2 | rewrite Hc2 in Hc; discriminate]. }\nassert (Hclear : (x^2 - 10*x\
+          \ - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45)\
+          \ - 2/(x^2 - 10*x - 69)) = 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45) - (x^2 - 10*x - 29) * (x^2\
+          \ - 10*x - 69) - (x^2 - 10*x - 45) * (x^2 - 10*x - 69)).\n{ rewrite Heq. ring. }\nrewrite Hclear\
+          \ in Hprod. (* wait: rewrite Heq inside Hclear proof, fine *)\n```\n\nWait careful: Hclear's\
+          \ statement LHS = RHS; proof: rewrite Heq; ring. But after rewriting Heq, LHS becomes 0. RHS\
+          \ must equal 0 by ring? RHS = 2ab − ac − bc where the equation holds... ring can't know. Hmm\
+          \ — actually the identity (u*v*w)*(1/u + 1/v - 2/w) = v*w + u*w - 2*u*v is a ring identity (after\
+          \ field normalization it's v*w + u*w − 2uv = vw + uw − 2uv... let's verify: (1/u)(uvw) = vw,\
+          \ (1/v)(uvw) = uw, (2/w)(uvw) = 2uv. Yes identity holds given nonzero). But if I rewrite Heq\
+          \ first (LHS = 0), then need RHS = 0, which requires using the equation in multiplied form —\
+          \ circular.\n\nBetter: don't rewrite Heq. Prove Hclear via field with the three nonzero hypotheses,\
+          \ where RHS written as: let u := x^2-10x-29, v := x^2-10x-45, w := x^2-10x-69. RHS as I write:\
+          \ v*w + u*w - 2*u*v? My equation is 1/u + 1/v − 2/w = 0. Multiply by uvw: vw + uw − 2uv = 0.\
+          \ So RHS should be (x^2-10x-45)*(x^2-10x-69) + (x^2-10x-29)*(x^2-10x-69) - 2*(x^2-10x-29)*(x^2-10x-45).\n\
+          \nThen field needs side conditions for divisions: goals w<>0 etc. Hmm, field on u*v*w*(1/u +\
+          \ 1/v − 2/w) = v*w + u*w − 2*u*v generated side condition \"w <> 0 /\\ v <> 0 /\\ u <> 0\" as\
+          \ remaining goal. Fine: then `repeat split; assumption.` But careful about order of generated\
+          \ conditions; use `repeat split; assumption` or `tauto`.\n\nBut wait: in the earlier test the\
+          \ goal after field was exactly the conjunction. Good.\n\nActually simpler: assert the combined\
+          \ equation directly:\n\n```rocq\nassert (Hkey : (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2\
+          \ - 10*x - 29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45) = 0).\n{ rewrite\
+          \ <- Heq. field. ... }\n```\n\nrewrite <- Heq turns LHS's... no, Heq : 1/u + 1/v − 2/w = 0.\
+          \ The LHS of Hkey doesn't contain that fraction expression. Instead prove Hkey by: replace the\
+          \ RHS: \n\n```rocq\nassert (Hkey : ... = 0).\n{ apply Rplus_eq_0_l?? \n```\n\nCleaner: prove\
+          \ nonzero-prod version then rewrite Heq in it.\n\nPlan:\n```rocq\nassert (Hmul : (x^2 - 10*x\
+          \ - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45)\
+          \ - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x - 29) * (x^2\
+          \ - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).\n{ field. repeat split; assumption.\
+          \ }\nrewrite Heq, Rmult_0_r in Hmul.\n```\nRmult_0_r : r * 0 = 0. LHS becomes (...)*(0) → rewrite\
+          \ Rmult_0_r gives 0. Good (Heq rewrite replaces the parenthesized sum with 0). Then Hmul : 0\
+          \ = RHS.\n\nThen Hprod <> 0 as before; rewrite Hmul in Hprod → 0 <> RHS, i.e. RHS ≠ 0? Actually\
+          \ Hmul : 0 = RHS, rewrite Hmul in Hprod: Hprod : 0 <> RHS? rewrite replaces occurrences of LHS\
+          \ (0) with RHS... Hprod is (x²−10x−29)*(...)*(...) <> 0. Hmul LHS is 0, RHS the big expression.\
+          \ rewriting Hmul in Hprod replaces 0 with big expr: Hprod : (…) <> bigexpr? No — it replaces\
+          \ occurrences of `0`?? The LHS of Hmul is the literal `0`? After rewrites, Hmul : 0 = bigexpr.\
+          \ rewrite Hmul in Hprod rewrites occurrences of 0 in Hprod with bigexpr. But Hprod has 0 on\
+          \ the right of <>. Yes Hprod : u*v*w <> 0 → becomes u*v*w <> bigexpr. Hmm that's fine too? We\
+          \ want to derive contradiction: we know u*v*w ≠ 0 and bigexpr = 0 → u*v*w * bigexpr ≠ 0... \n\
+          \nAlternative: rewrite <- Hmul in Hprod: replaces bigexpr with 0. Then Hprod : u*v*w <> 0, and\
+          \ separately need bigexpr = 0... I have Hmul : 0 = bigexpr, symmetric. Let me just do:\n\nHmul\
+          \ : 0 = RHS. So RHS = 0 by symmetry. Then compute RHS in terms of b: RHS = ... = -2*(b-29)*(b-45)\
+          \ - (b-29)*(b-69) - ... hmm let me recompute. RHS = vw + uw − 2uv with u = b−29, v = b−45, w\
+          \ = b−69.\n\nvw + uw − 2uv = (b−45)(b−69) + (b−29)(b−69) − 2(b−29)(b−45).\nExpand: (b²−114b+3105)\
+          \ + (b²−98b+2001) − 2(b²−74b+1305)\n= 2b² −212b + 5106 − 2b² + 148b − 2610 = −64b + 2496.\n\
+          So RHS = −64b + 2496 = 0 → b = 39 → x² − 10x − 29 = 39 → x² − 10x − 68 = 0 → (x−13)(x+4)? (x−13)(x+4)\
+          \ = x² −9x −52. No. x²−10x−68: roots 5 ± √93. Hmm that's not 13. Let me recheck: b = x²−10x−29\
+          \ = 39 → x² −10x −68 = 0 → x = (10 ± √(100+272))/2 = 5 ± √93. Not 13!\n\nSomething's off. Original\
+          \ equation: 1/(x²−10x−29) + 1/(x²−10x−45) − 2/(x²−10x−69) = 0. With a = x²−10x−29, denominators:\
+          \ a, a−16, a−40. Equation: 1/a + 1/(a−16) − 2/(a−40) = 0. Multiply by a(a−16)(a−40): (a−16)(a−40)\
+          \ + a(a−40) − 2a(a−16) = 0. Expand: a²−56a+640 + a²−40a − 2a²+32a = −64a + 640 = 0 → a = 10.\
+          \ Then x²−10x−29 = 10 → x²−10x−39 = 0 → (x−13)(x+3). ✓.\n\nSo my expansion above: u = b−29,\
+          \ v = b−45 = u−16, w = b−69 = u−40. vw + uw − 2uv where u,v,w are the denominators a, a−16,\
+          \ a−40. That's (a−16)(a−40) + a(a−40) − 2a(a−16) = −64a + 640. But with b: a = b−29, so −64(b−29)+640\
+          \ = −64b + 1856 + 640 = −64b + 2496. So b = 39, meaning a = 10. ✓ consistent. So b−29 = a =\
+          \ 10, x²−10x−29 = 10 → x²−10x−39=0 → (x−13)(x+3). I made an arithmetic slip earlier conflating\
+          \ b and a. Good: b = 39 → x²−10x−68=0? No! b = x²−10x−29 = 39 → x²−10x = 68 → x²−10x−68 = 0.\
+          \ Roots 5±√93? But check x=13: 169−130−29 = 10, not 39. Hmm! x=13 gives a = 10, b = 10. Contradiction\
+          \ with b = 39?\n\nWait — b should be x²−10x−45? Let me recheck. I defined b = x²−10x−29 = a\
+          \ = u. Then u = b−29 is wrong: u = x²−10x−29 = b itself! I stupidly wrote u = b−29. Redo: u\
+          \ = a = x²−10x−29, v = x²−10x−45, w = x²−10x−69. vw + uw − 2uv = (x²−10x−45)(x²−10x−69) + (x²−10x−29)(x²−10x−69)\
+          \ − 2(x²−10x−29)(x²−10x−45) = −64(x²−10x−29) + 640.\n\nSo RHS = −64*(x^2−10x−29) + 640 = 0 →\
+          \ x²−10x−29 = 10 → x²−10x−39 = 0 → (x−13)(x+3) = 0.\n\nNow from x²−10x−39 = 0, factor: x²−10x−39\
+          \ = (x−13)(x+3). Cases: x = 13 or x = −3; negative case contradicts Hx.\n\nNow the final derivation:\
+          \ from RHS = 0, i.e.\n(x²−10x−45)(x²−10x−69) + (x²−10x−29)(x²−10x−69) − 2(x²−10x−29)(x²−10x−45)\
+          \ = 0.\nSimplify via ring to −64*(x²−10x−29) + 640 = 0. Then x²−10x−29 = 10 (since 64 ≠ 0).\
+          \ Then x²−10x−39 = 0. Then destruct Rmult_integral on (x−13)*(x+3) = 0.\n\nLet me now write\
+          \ the tactic script:\n\n```rocq\nintros x Hx H1 H2 H3 Heq.\ndestruct H1 as [Ha|Ha]; [| discriminate].\n\
+          destruct H2 as [Hb|Hb]; [| discriminate].\ndestruct H3 as [Hc|Hc]; [| discriminate].\nassert\
+          \ (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) +\
+          \ 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2\
+          \ - 10*x - 29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).\n{ field. repeat\
+          \ split; assumption. }\nrewrite Heq, Rmult_0_r in Hmul.\n(* Hmul : 0 = RHS *)\nset (b := x^2\
+          \ - 10*x - 29) in *.\nassert (Hb39 : -64 * b + 640 = 0) by (rewrite <- Hmul; ring).\nassert\
+          \ (Hb10 : b = 10) by lia.  (* lia handles reals? lia is integers! *)\n```\n\nCareful: reals\
+          \ — use lra? Hb39 : −64*b + 640 = 0 → linear, lra works (lra is for reals). Yes.\n\n```rocq\n\
+          assert (Hb10 : b = 10) by lra.\n(* then x^2 - 10*x - 39 = 0 *)\nassert (Hfact : (x - 13) * (x\
+          \ + 3) = 0) by (subst b? ...)\n```\nHmm, b is a local definition via `set`, so b = x^2−10x−29\
+          \ with Hb10 : b = 10. `subst b`? b was introduced by set; subst may work since Hb10 : b = 10\
+          \ defines b... b is a let-bound var; `subst b` might fail. Simpler: avoid set. Just:\n\n```rocq\n\
+          assert (Hz : x^2 - 10*x - 39 = 0) by lra.\n```\nWait lra needs: from Hmul (0 = bigexpr in terms\
+          \ of x) derive x²−10x−39 = 0 — nonlinear (x² terms). lra is linear only; the bigexpr contains\
+          \ x² products... lra treats x² as... lra can't multiply variables. Use nra? nra handles nonlinear\
+          \ over reals? There's `nia` for integers, `nra` for reals (nonlinear). Yes nra exists. From\
+          \ Hmul : 0 = bigexpr, goal x²−10x−39 = 0: nra should do it? It involves products of (x²−10x−k)\
+          \ terms — degree 4. nra might struggle. Safer: first rewrite Hmul into simplified form with\
+          \ ring.\n\nBetter: after `rewrite Heq, Rmult_0_r in Hmul`, do:\n```rocq\nsimpl in Hmul. (* no\
+          \ *)\n```\nUse: assert (Hs : −64 * (x^2 − 10*x − 29) + 640 = 0) by (rewrite <- Hmul; ring).\
+          \ Then Hb10 : x^2 − 10*x − 29 = 10 by lra. Then Hz : x^2 − 10*x − 39 = 0 by lra (linear given\
+          \ Hb10). Then Hfact : (x − 13) * (x + 3) = 0 by (ring? no—need to show equality: (x−13)*(x+3)\
+          \ = x²−10x−39; from Hz: (x−13)*(x+3) − (x²−10x−39) = 0 by ring, so: apply (Rplus_eq_0 ...) hmm).\
+          \ Use: assert (Hfact : (x - 13) * (x + 3) = 0). { rewrite <- Hz. ring. } — rewrite <- Hz replaces\
+          \ x²−10x−39 with 0 in goal (x−13)*(x+3) = 0? Goal doesn't contain that expression. Instead:\
+          \ goal (x−13)*(x+3) = 0; replace ((x−13)*(x+3)) with (x^2 − 10*x − 39) by ring; exact Hz. Or:\
+          \ `nia` with Hz? nia: goal (x−13)*(x+3) = 0, hyp x²−10x−39=0 → nonlinear reasoning: nia might\
+          \ handle: expand product = x²−10x−39, matches. Try `nia`. Risky. Use the replace approach —\
+          \ deterministic.\n\nThen destruct Rmult_integral: Hfact gives (x−13) = 0 ∨ (x+3) = 0. Case x−13=0:\
+          \ x=13 (from x−13=0, ring/lra). Case x+3=0: x=−3, contradicts Hx : 0 < x (lra).\n\nAlso the\
+          \ field side conditions: after `field.` in Hmul proof, remaining goal is conjunction of nonzeroness.\
+          \ Earlier test showed \"w <> 0 /\\ v <> 0 /\\ u <> 0\". `repeat split; assumption` should close\
+          \ since Ha, Hb, Hc in context. But order: within the assert proof, the hypotheses Ha Hb Hc exist\
+          \ (destructed before assert). Good.\n\nAlso need Hprod? Actually not needed! I never need nonzero\
+          \ product; the field call inside Hmul's proof handles nonzeroness directly. Drop Hprod entirely.\
+          \ \n\nOne concern: `rewrite Heq, Rmult_0_r in Hmul` — Heq rewrite: Hmul contains the fraction\
+          \ expression exactly as in Heq's LHS? Heq : 1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2\
+          \ - 10*x - 69) = 0. Hmul contains `... * (1/(...) + 1/(...) - 2/(...))`. Subterm matches syntactically\
+          \ (same parsing). Rewrite replaces it with 0 → product * 0 → Rmult_0_r rewrites to 0. Good.\
+          \ Then Hmul : 0 = RHS. Then Hs : -64*(x^2−10x−29) + 640 = 0: prove by `rewrite <- Hmul; ring`?\
+          \ rewrite <- Hmul in goal replaces RHS (bigexpr) with 0: goal −64*(...) + 640 = 0. Does goal\
+          \ contain bigexpr syntactically? Goal is −64*(x^2−10x−29) + 640 = 0 — no. Wrong direction. Instead:\
+          \ `rewrite Hmul; ring`? rewrite Hmul in goal replaces occurrences of Hmul's LHS (0) with RHS.\
+          \ Goal: −64*(...) + 640 = 0 → contains 0 on right → becomes −64*(...) + 640 = bigexpr → ring\
+          \ closes (both normalize to same? RHS expands to polynomial; ring normalizes both sides; −64(x²−10x−29)+640\
+          \ = −64x²+640x+1856+640 = −64x²+640x+2496. RHS = vw+uw−2uv computed earlier = −64a+640 with\
+          \ a = x²−10x−29 → same. ✓ ring closes).\n\nThen:\n```rocq\nassert (Ha10 : x^2 - 10*x - 29 =\
+          \ 10) by lra.\nassert (Hz : x^2 - 10*x - 39 = 0) by lra.\nassert (Hfact : (x - 13) * (x + 3)\
+          \ = 0).\n{ replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }\ndestruct\
+          \ (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].\n- lra.  (* from x - 13 = 0 get x\
+          \ = 13; goal is x = 13 *)\n- lra.\n```\nWait goal after intros is `x = 13`. From Hx13 : x −\
+          \ 13 = 0, lra gives x = 13. ✓. Second: Hx3 : x + 3 = 0, Hx : 0 < x → lra. ✓.\n\nNote: Rmult_integral\
+          \ applied to Hfact : (x−13)*(x+3) = 0 gives disjunction. Good.\n\nAlso `replace ... with ...\
+          \ by ring` — ring proving (x−13)*(x+3) = x²−10x−39: yes ring.\n\nAlso destruct pattern: `destruct\
+          \ H1 as [Ha|Ha]; [| discriminate].` H1 : x^2−10x−29 <> 0 which is (x^2−10x−29 = 0) -> False?\
+          \ Actually `<>` unfolds to `~ (a = b)` = a = b → False, so destruct works as or? destruct on\
+          \ a function type A → False doesn't directly destruct. Standard practice: `destruct H1 as [Ha|Ha]`\
+          \ works on `~ P` since not P = P → False, and destruct can destruct hypotheses whose type is\
+          \ an inductive... `~P` is `P -> False`, a function; destructing gives cases? Actually common\
+          \ idiom: `destruct H as [H1|H2]` works for `\\/` but for `~` you do `destruct H` — hmm. For\
+          \ `a <> b`, one usually does `assert (Hab: a = b \\/ a <> b)` no... The standard: `destruct\
+          \ (Rmult_integral ...)`. For `H : a <> b`, to use it: `apply H` or `contradiction`. To case\
+          \ split: not directly destructible since it's a negation (function type), not inductive... Actually\
+          \ Coq's destruct CAN destruct `~P` because it unfolds not to sum? No — destruct on `H : P ->\
+          \ False` gives... destruct requires inductive type; P → False is not inductive but destruct\
+          \ unfolds not and treats it? I recall `destruct H` on `H : ~A` does work, splitting on... no\
+          \ it doesn't; it errors or does nothing useful. Hmm, actually for `a <> b` I've seen `destruct\
+          \ H as [H'|H']` fail.\n\nBetter: use `case_eq`? Simplest: I need Ha, Hb, Hc as nonzero facts\
+          \ in context for the field side conditions. But actually I already have H1, H2, H3 themselves\
+          \ as `<>` facts! Just use them directly: side condition `w <> 0 /\\ v <> 0 /\\ u <> 0` — `repeat\
+          \ split; assumption` with H1,H2,H3 in context: assumption matches u <> 0 up to conversion? u\
+          \ = x^2−10x−29 syntactically identical to H1's statement. Yes! So no destruct needed at all.\
+          \ \n\nSo script:\n\n```rocq\nintros x Hx H1 H2 H3 Heq.\nassert (Hmul : (x^2 - 10*x - 29) * (x^2\
+          \ - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x\
+          \ - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x - 29) * (x^2 - 10*x - 69) - 2\
+          \ * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).\n{ field. repeat split; assumption. }\nrewrite Heq,\
+          \ Rmult_0_r in Hmul.\nassert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).\n\
+          assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.\nassert (Hz : x^2 - 10*x - 39 = 0) by lra.\nassert\
+          \ (Hfact : (x - 13) * (x + 3) = 0).\n{ replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by\
+          \ ring. exact Hz. }\ndestruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].\n- lra.\n\
+          - lra.\n```\n\nConcern: after `rewrite Heq ... in Hmul`, does `rewrite Hmul` in Hs proof work\
+          \ (goal contains 0 on RHS)? Goal: −64*(x^2−10x−29) + 640 = 0. rewrite Hmul replaces 0 with bigexpr\
+          \ → then ring. ✓. Alternatively `lia`-style; ring fine.\n\nConcern: field's side-condition order\
+          \ — `repeat split; assumption` handles any order if all three hyps present. But note the conjunction\
+          \ might be `w <> 0 /\\ v <> 0 /\\ u <> 0` and assumption finds matching hyps regardless. ✓.\n\
+          \nAlso potential issue: `rewrite Heq, Rmult_0_r in Hmul` — after rewriting Heq, the term is\
+          \ (big product) * 0; Rmult_0_r : r * 0 = 0 rewrites left-to-right giving 0. ✓. But could Rmult_0_r\
+          \ match something else first? Only one `* 0` pattern. Fine.\n\nAlso lra availability: Reals\
+          \ imports give lra? lra is in Coq.Reals... `Require Import Reals` typically also needs Coq.micromega.Lqa?\
+          \ In Coq ≥ 8.11, requiring Reals loads Lqa? Actually `Require Import Reals` does make lra/nra\
+          \ available (they're in micromega plugins loaded via Coq.Reals.Reals? hmm). In many miniF2F\
+          \ Coq setups, Reals import brings lra. I'll trust; if it fails, fallback to explicit reasoning.\
+          \ Also earlier problem used nra successfully with Reals.\n\nOne more check: `replace ((x - 13)\
+          \ * (x + 3)) with (x^2 - 10*x - 39) by ring.` — ring proves x²−10x−39 − (x−13)(x+3) = 0. ✓.\n\
+          \nSubmit."
+    budget:
+      values:
+        num_requests: 1
+        num_completions: 1
+        input_tokens: 4079
+        output_tokens: 6801
+        cached_input_tokens: 2422
+        price: 0.0
+    log_items:
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 2
+      - level: info
+        message: reasoning_cache_miss
+        metadata:
+          msg_index_in_chat: 4
+      - level: info
+        message: reasoning_cache_hit
+        metadata:
+          msg_index_in_chat: 6
+          number_of_reasoning_items: 1
+    model_name: kit.glm-5.3-flash
+    usage_info:
+      input_tokens: 4079
+      input_tokens_details:
+        cached_tokens: 2422
+        audio_tokens: null
+        cached_tokens_details: null
+        image_tokens: null
+        text_tokens: null
+        video_tokens: null
+        input_tokens_per_turn: []
+        cached_tokens_per_turn: []
+      output_tokens: 6801
+      output_tokens_details:
+        reasoning_tokens: 6348
+        audio_tokens: null
+        text_tokens: null
+        tool_output_tokens: 0
+        output_tokens_per_turn: []
+        tool_output_tokens_per_turn: []
+      total_tokens: 10880
+      cost: null
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: split_into_tactics
+            args:
+              script: |
+                intros x Hx H1 H2 H3 Heq.
+                assert (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x - 29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).
+                { field. repeat split; assumption. }
+                rewrite Heq, Rmult_0_r in Hmul.
+                assert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).
+                assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.
+                assert (Hz : x^2 - 10*x - 39 = 0) by lra.
+                assert (Hfact : (x - 13) * (x + 3) = 0).
+                { replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }
+                destruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].
+                - lra.
+                - lra.
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          - intros x Hx H1 H2 H3 Heq.
+          - 'assert (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) + 1/(x^2
+            - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x - 29) * (x^2
+            - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).'
+          - '{ field. repeat split; assumption. }'
+          - rewrite Heq, Rmult_0_r in Hmul.
+          - 'assert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).'
+          - 'assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.'
+          - 'assert (Hz : x^2 - 10*x - 39 = 0) by lra.'
+          - 'assert (Hfact : (x - 13) * (x + 3) = 0).'
+          - '{ replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }'
+          - destruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].
+          - '- lra.'
+          - '- lra.'
+- input:
+    request:
+      chat:
+        - role: user
+          content: |
+            fun: checked
+            args:
+              file: miniF2F/test/aime/aime_1990_p4.v
+              theorem_name: aime_1990_p4
+              tactics:
+                - intros x Hx H1 H2 H3 Heq.
+                - 'assert (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29)
+                  + 1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x
+                  - 29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).'
+                - '{ field. repeat split; assumption. }'
+                - rewrite Heq, Rmult_0_r in Hmul.
+                - 'assert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).'
+                - 'assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.'
+                - 'assert (Hz : x^2 - 10*x - 39 = 0) by lra.'
+                - 'assert (Hfact : (x - 13) * (x + 3) = 0).'
+                - '{ replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }'
+                - destruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].
+                - '- lra.'
+                - '- lra.'
+              assisted: false
+      options:
+        model: __compute__
+    iter: 1
+  output:
+    outputs:
+      - content: |
+          success: true
+          failing_index: null
+          failing_tactic: null
+          error_message: null
+          remaining_goals: []
+          proof_so_far:
+            - intros x Hx H1 H2 H3 Heq.
+            - 'assert (Hmul : (x^2 - 10*x - 29) * (x^2 - 10*x - 45) * (x^2 - 10*x - 69) * (1/(x^2 - 10*x - 29) +
+              1/(x^2 - 10*x - 45) - 2/(x^2 - 10*x - 69)) = (x^2 - 10*x - 45) * (x^2 - 10*x - 69) + (x^2 - 10*x -
+              29) * (x^2 - 10*x - 69) - 2 * (x^2 - 10*x - 29) * (x^2 - 10*x - 45)).'
+            - '{ field. repeat split; assumption. }'
+            - rewrite Heq, Rmult_0_r in Hmul.
+            - 'assert (Hs : -64 * (x^2 - 10*x - 29) + 640 = 0) by (rewrite Hmul; ring).'
+            - 'assert (Ha10 : x^2 - 10*x - 29 = 10) by lra.'
+            - 'assert (Hz : x^2 - 10*x - 39 = 0) by lra.'
+            - 'assert (Hfact : (x - 13) * (x + 3) = 0).'
+            - '{ replace ((x - 13) * (x + 3)) with (x^2 - 10*x - 39) by ring. exact Hz. }'
+            - destruct (Rmult_integral (x - 13) (x + 3) Hfact) as [Hx13 | Hx3].
+            - '- lra.'
+            - '- lra.'
+          finished: true
+          probe: null
+          auto_finished: false
