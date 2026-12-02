@@ -185,6 +185,12 @@ KIT_GATEWAY_PRICING: Mapping[str, Sequence[tuple[date, ModelPricing]]] = {
     "kit.deepseek-v4-flash": [
         (date(2026, 11, 20), _per_million(0.0, 0.0, 0.0)),
     ],
+    # Hosted at KIT like the two above. KIT's page lists it among the
+    # locally hosted models, without a per-token cost (read 2026-11-25
+    # through an automated reader; to be confirmed by hand).
+    "kit.mistral-small-4-119b-a8b": [
+        (date(2026, 11, 25), _per_million(0.0, 0.0, 0.0)),
+    ],
 }
 """
 Rate histories for models reached through the KIT gateway, keyed by the
@@ -233,6 +239,7 @@ KIT_GATEWAY_SURCHARGES: Mapping[str, KitSurcharges] = {
     ),
     "kit.glm-5.3-flash": KitSurcharges(),
     "kit.deepseek-v4-flash": KitSurcharges(),
+    "kit.mistral-small-4-119b-a8b": KitSurcharges(),
 }
 """
 Surcharges per gateway model, maintained by hand next to
@@ -240,6 +247,25 @@ Surcharges per gateway model, maintained by hand next to
 that a report never silently uses the three-rate price for a model that
 is charged more (`kit_gateway_cost` raises otherwise).
 """
+
+KIT_GATEWAY_TOOL_CALL_IDS: Mapping[str, Literal["alnum9"]] = {
+    # Platform check of 2026-11-25: this model answers 400 to a request
+    # that sends back a tool call under Delphyne's id (`call_1`): "must
+    # be a-z, A-Z, 0-9, with a length of 9".
+    "kit.mistral-small-4-119b-a8b": "alnum9",
+}
+"""
+Gateway models that accept tool-call ids in one form only
+(`runtime/campaign_budget.py`, `alnum9_call_ids`). A model that is not
+listed gets Delphyne's ids, as every recorded run did.
+"""
+
+
+def kit_gateway_tool_call_ids(model_name: str) -> Literal["alnum9"] | None:
+    """The form of tool-call ids a `kit:` model needs, or `None`."""
+    gateway_id = kit_gateway_model_id(model_name)
+    return KIT_GATEWAY_TOOL_CALL_IDS.get(gateway_id or "")
+
 
 KIT_GATEWAY_PREFIX = "kit:"
 """Model-name prefix that selects the KIT gateway in `make_model`."""

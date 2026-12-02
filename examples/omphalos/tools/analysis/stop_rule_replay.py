@@ -317,17 +317,28 @@ def closers_of(feedback: pt.Feedback) -> tuple[str, ...]:
     return tuple(numbered) or (feedback.proof_so_far[-1],)
 
 
+def entries_of_cache(cache: Path) -> Sequence[Mapping[str, Any]]:
+    """The entries of a request cache, in the order they were written."""
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    with cache.open() as f:
+        raw: Any = yaml.load(f, Loader=loader)  # type: ignore[reportUnknownMemberType]
+    return cast(Sequence[Mapping[str, Any]], raw or ())
+
+
 def steps_of_cache(cache: Path) -> tuple[Step, ...]:
+    """Billed requests in issue order, each with its verifier verdict."""
+    return steps_of_entries(entries_of_cache(cache))
+
+
+def steps_of_entries(raw: Sequence[Mapping[str, Any]]) -> tuple[Step, ...]:
     """Billed requests in issue order, each with its verifier verdict.
 
     Cache entries are chronological. A billed request carries
     `output.budget.values`; the verifier call that follows a proposal is
     an unbilled entry whose prompt starts with a check function name."""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    with cache.open() as f:
-        raw: Any = yaml.load(f, Loader=loader)  # type: ignore[reportUnknownMemberType]
     steps: list[Step] = []
-    for entry in cast(Sequence[Mapping[str, Any]], raw):
+    for entry in raw:
         output = cast(Mapping[str, Any] | None, entry.get("output"))
         if output is None:
             continue

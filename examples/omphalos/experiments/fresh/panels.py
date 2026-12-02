@@ -4,9 +4,10 @@ The problem panels of the experiment plan, by role.
 `docs/experiment_plan.md` (section 4) groups the problems by what they
 were already used for:
 
-- **fit** problems were tuned on: trainX here. (The adaptation pool and
-  the original 60 problems also belong to this role; they are not listed
-  because no experiment of the plan runs the solver on them.)
+- **fit** problems were tuned on: trainX here. The adaptation pool and
+  the original 60 problems also belong to this role. Ladon's search runs
+  on all 200, dealt once into **fit_design** and **fit_screen**
+  (`ladon/v3/panels.py` says who may read which).
 - **check** problems compare finished configurations: validationX and
   ladonX, 80 problems.
 - **matrix** is the panel of the models-by-problems matrix: trainX,
@@ -31,6 +32,8 @@ LISTS: dict[str, str] = {
     "trainX": "benchmarks/trainX.txt",
     "validationX": "benchmarks/validationX.txt",
     "ladonX": "ladon/ladonX.txt",
+    "fit_design": "ladon/v3/panels/fit_design.txt",
+    "fit_screen": "ladon/v3/panels/fit_screen.txt",
 }
 """Partition name to its list, relative to the project."""
 
@@ -39,6 +42,8 @@ PANELS: dict[str, tuple[str, ...]] = {
     "validationX": ("validationX",),
     "ladonX": ("ladonX",),
     "fit": ("trainX",),
+    "fit_design": ("fit_design",),
+    "fit_screen": ("fit_screen",),
     "check": ("validationX", "ladonX"),
     "matrix": ("trainX", "validationX", "ladonX"),
 }

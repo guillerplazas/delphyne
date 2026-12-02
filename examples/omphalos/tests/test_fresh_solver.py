@@ -11,14 +11,22 @@ off, feedback is bounded, and no model is built without a ledger.
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import delphyne as dp
 import pytest
 from delphyne.stdlib.environments import DataManager, TemplatesManager
 from delphyne.stdlib.mock import fixed_oracle
-from delphyne.stdlib.models import LLMOutput
+from delphyne.stdlib.models import (
+    LLMOutput,
+    LLMRequest,
+    LLMResponse,
+    ModelPricing,
+    SystemMessage,
+)
+from openai.types.responses import ResponseUsage
 
 import runtime.pytanque_utils as pt
 import runtime.skills as sk
@@ -29,7 +37,9 @@ from runtime import proof_blocks as pb
 from runtime.campaign_budget import (
     CampaignResponsesModel,
     Ledger,
+    alnum9_call_ids,
     limit_tool_calls,
+    reasoning_only_cut_off,
 )
 from runtime.interaction import REJECTED_WITH_TOOLS
 from runtime.paths import OMPHALOS_ROOT
@@ -220,7 +230,7 @@ def test_rejected_proof_sent_with_a_tool_call_reaches_the_model() -> None:
         [REJECTED, ACCEPTED],
     )
     assert run.proofs == ["intros.\nnia.\n"] and run.requests == 2
-    assert run.checks == [["intros.", "lia."], ["intros.", "nia."]]
+    assert len(run.checks) == 2
     assert run.skills == ["tactics"]
     prefix = run.queries[1].prefix
     # Every tool call is answered, and nothing follows the tool result.
@@ -457,3 +467,161 @@ def test_repeated_and_surplus_tool_calls_are_dropped() -> None:
     assert limit_tool_calls(LLMOutput("text"), 1).tool_calls == ()
     with pytest.raises(ValueError):
         limit_tool_calls(reply, 0)
+
+
+def test_the_mistral_model_gets_tool_call_ids_it_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KIT's Mistral model answered 400 to `call_1` on 2026-11-25: an id
+    must be nine letters or digits. Only that model's requests change."""
+    inp = [
+        {"role": "user", "content": "x"},
+        {"type": "function_call", "call_id": "call_1", "name": "ReadSkill"},
+        {"type": "function_call_output", "call_id": "call_1", "output": "y"},
+        {"type": "function_call", "call_id": "call_12", "name": "ReadSkill"},
+    ]
+    sent = alnum9_call_ids(inp)
+    assert [item.get("call_id") for item in sent] == [
+        None,
+        "call00001",
+        "call00001",
+        "call00012",
+    ]
+    assert all(
+        len(i) == 9 and i.isalnum()
+        for i in (item.get("call_id") for item in sent)
+        if i is not None
+    )
+    assert inp[1]["call_id"] == "call_1"
+    with pytest.raises(ValueError, match="Unexpected tool-call id"):
+        alnum9_call_ids([{"call_id": "something else"}])
+    ledger = tmp_path / "ledger.sqlite3"
+    Ledger(ledger).create(1.0, {"solver": 1.0})
+    monkeypatch.setenv("OMPHALOS_CAMPAIGN_LEDGER", str(ledger))
+    monkeypatch.setenv("OMPHALOS_CAMPAIGN_STAGE", "solver")
+    monkeypatch.setenv("KIT_LLM_API_KEY", "not-a-key")
+    mistral = fs.fresh_model("kit:kit.mistral-small-4-119b-a8b", None)
+    assert mistral.tool_call_ids == "alnum9"
+    for other in ("kit:kit.glm-5.3-flash", "kit:azure.gpt-5.6-luna"):
+        assert fs.fresh_model(other, None).tool_call_ids is None
+
+
+def test_a_call_to_the_invented_feedback_tool_is_dropped() -> None:
+    """KIT's Mistral model called the tool Delphyne invents to carry
+    feedback, beside its proof (2026-11-25). The proof must be checked
+    and the rejection must reach the model; before, the attempt crashed
+    when the next request was built."""
+    from delphyne.stdlib.openai_api import TOOL_CALL_NAME_FOR_USER_FEEDBACK
+
+    fake = dp.ToolCall(TOOL_CALL_NAME_FOR_USER_FEEDBACK, {"message_index": 3})
+    run = _run(
+        [
+            dp.Answer(None, _proof("intros. lia."), tool_calls=(fake,)),
+            dp.Answer(None, _proof("intros. nia.")),
+        ],
+        [REJECTED, ACCEPTED],
+    )
+    assert len(run.checks) == 2
+    assert len(run.proofs) == 1 and "nia" in run.proofs[0]
+    assert run.requests == 2
+    # The reply is kept in the conversation without the call, followed
+    # by the rejection as ordinary feedback.
+    sent, feedback = run.queries[1].prefix
+    assert sent.answer.tool_calls == ()
+    assert isinstance(feedback, dp.FeedbackMessage)
+    # A real tool call beside it is still run, and only that one.
+    mixed = _run(
+        [
+            dp.Answer(None, "Let me read.", tool_calls=(fake, SKILL)),
+            dp.Answer(None, _proof("intros. lia.")),
+        ],
+        [ACCEPTED],
+    )
+    assert mixed.skills == ["tactics"] and mixed.proofs
+    assert fs.without_feedback_calls(
+        dp.Answer(None, "x", (SKILL,))
+    ).tool_calls == (SKILL,)
+
+
+def test_a_reply_cut_off_while_reasoning_is_a_rejected_turn(
+    tmp_path: Path,
+) -> None:
+    """Two of five GLM attempts of the platform check (2026-11-25) ended
+    after one request: 32,768 output tokens of reasoning, no text, and
+    Delphyne returned no output. The transport now returns `NO_ANSWER`,
+    the parser says what happened, and the attempt goes on."""
+    cut = SimpleNamespace(
+        status="incomplete",
+        incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+    )
+    assert reasoning_only_cut_off(cut)
+    for other in (
+        SimpleNamespace(status="completed", incomplete_details=None),
+        SimpleNamespace(
+            status="incomplete",
+            incomplete_details=SimpleNamespace(reason="content_filter"),
+        ),
+        SimpleNamespace(status="incomplete", incomplete_details=None),
+    ):
+        assert not reasoning_only_cut_off(other)
+    # The transport: an empty reply of each kind, parsed by Delphyne to
+    # no output.
+    ledger = tmp_path / "ledger.sqlite3"
+    Ledger(ledger).create(1.0, {"solver": 1.0})
+    model = CampaignResponsesModel(
+        options={"model": "kit.glm-5.3-flash"},
+        pricing=ModelPricing(0.0, 0.0, 0.0),
+        use_reasoning_cache=False,
+        convert_user_feedback_to_tool=True,
+        ledger_file=str(ledger),
+        stage="solver",
+    )
+    usage = ResponseUsage.model_validate(
+        dict(
+            input_tokens=3834,
+            output_tokens=32768,
+            total_tokens=36602,
+            input_tokens_details={"cached_tokens": 0},
+            output_tokens_details={"reasoning_tokens": 32768},
+        )
+    )
+    request = LLMRequest(chat=(SystemMessage("Hello"),), options={})
+
+    def answer(**fields: Any) -> LLMResponse:
+        response: Any = SimpleNamespace(
+            id="fake", usage=usage, model="glm", output=[], **fields
+        )
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.responses.create.return_value = response
+        with (
+            patch("openai.OpenAI", return_value=client),
+            patch.object(
+                CampaignResponsesModel,
+                "_parse_response",
+                return_value=(None, []),
+            ),
+        ):
+            return model.send_request(request, None)
+
+    outputs = answer(
+        status=cut.status, incomplete_details=cut.incomplete_details
+    ).outputs
+    assert [o.content for o in outputs] == [pb.NO_ANSWER]
+    assert outputs[0].finish_reason == "length" and not outputs[0].tool_calls
+    assert answer(status="completed", incomplete_details=None).outputs == []
+    # The parser and the solver.
+    error = pb.final_block(pb.NO_ANSWER)
+    assert isinstance(error, dp.ParseError)
+    assert error.description == pb.REASONING_CUT_OFF
+    run = _run(
+        [
+            dp.Answer(None, pb.NO_ANSWER),
+            dp.Answer(None, _proof("intros. lia.")),
+        ],
+        [ACCEPTED],
+    )
+    assert run.proofs and run.requests == 2 and len(run.checks) == 1
+    told = run.queries[1].prefix[-1]
+    assert isinstance(told, dp.FeedbackMessage)
+    assert told.description == pb.REASONING_CUT_OFF

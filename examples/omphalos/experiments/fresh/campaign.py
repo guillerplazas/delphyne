@@ -12,7 +12,10 @@ matrix. A *cell* is one configuration on one problem, once (`Job`).
 What this module fixes for every campaign:
 
 - **One program.** Every cell runs `fresh_solver` under
-  `fresh_solver_policy` (`experiments/fresh/solver.py`).
+  `fresh_solver_policy` (`experiments/fresh/solver.py`), the baseline,
+  unless it names a program variant (`Job.program`,
+  `experiments/fresh/programs.py`). A variant takes the same arguments,
+  so its cell differs from the baseline cell in that one field.
 - **One limit.** 32 requests per attempt unless the configuration says
   otherwise. A dollar allowance is optional and, when the experiment
   compares models of different price, should not bind (`docs/
@@ -27,7 +30,9 @@ What this module fixes for every campaign:
 - **A daily quota** for the rate-limited models hosted at KIT: a cell
   does not start if the model's requests of the day, plus the cell's
   worst case, would pass the quota. It raises before any request, so no
-  attempt is cut in the middle; the cell is retried the next day.
+  attempt is cut in the middle. Such a cell is *deferred*, not failed:
+  it is not a row of the matrix, and `<batch> retry-deferred` queues it
+  again the next day without touching the cells that really failed.
 
 No experiment is defined here. A script that launches one registers its
 question, draws and decision rule in its own docstring first
@@ -39,6 +44,7 @@ import hashlib
 import json
 import os
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -49,7 +55,7 @@ from typing import Any
 import delphyne as dp
 
 from experiments.common import omphalos_launch as ol
-from experiments.fresh import panels
+from experiments.fresh import panels, programs, refusal
 from experiments.fresh.solver import NUM_REQUESTS, OUTPUT_TOKENS, PROMPT_DIRS
 from runtime.campaign_budget import Ledger
 from runtime.model_registry import (
@@ -74,7 +80,9 @@ def campaign_dir(campaign: str) -> Path:
     return CAMPAIGNS / campaign
 
 
-def context() -> dp.ExecutionContext:
+def context(variants: Iterable[str] = ()) -> dp.ExecutionContext:
+    """Where Delphyne finds the strategies: the baseline's modules and
+    the module of each program variant in `variants`."""
     return dp.ExecutionContext(
         workspace_root=ROOT,
         strategy_dirs=[ROOT],
@@ -83,6 +91,8 @@ def context() -> dp.ExecutionContext:
             "prove_agentic",
             "prove_ace",
             "experiments.fresh.solver",
+            "experiments.fresh.refusal",
+            *(programs.module_of(v) for v in sorted(set(variants))),
         ],
         demo_files=[ROOT / "demos/agentic.demo.yaml"],
         prompt_dirs=[ROOT / d for d in PROMPT_DIRS],
@@ -150,6 +160,11 @@ class Job:
     campaign folder; empty for no playbook."""
     book_sha: str = ""
     num_requests: int = NUM_REQUESTS
+    announced_requests: int | None = None
+    """Number of turns the prompt announces, when it is not
+    `num_requests`. An attempt stopped at 16 requests under a prompt
+    that announces 32 is the first half of a 32-request attempt, so it
+    can be compared with a recorded attempt cut at 16."""
     dollar_allowance: float | None = None
     output_tokens: int = OUTPUT_TOKENS
     request_timeout: float = 600
@@ -157,6 +172,12 @@ class Job:
     max_tool_calls: int | None = None
     daily_requests: int | None = None
     """Daily request quota of the model at the provider, if it has one."""
+    busy_retries: int = 0
+    """Times a request refused as busy is repeated (`fresh_prompting`);
+    for the free models hosted at KIT."""
+    program: str = ""
+    """Program variant the cell runs (`experiments/fresh/programs.py`);
+    empty for the baseline."""
 
     def playbook(self) -> str:
         if not self.book_file:
@@ -181,6 +202,20 @@ class Job:
             )
 
     def instantiate(self, context: object) -> dp.RunStrategyArgs:
+        """The run arguments, as the launcher asks for them in a worker.
+        Never raises: when `arguments` does, the cell is refused inside
+        the run, where the launcher records the error
+        (`experiments/fresh/refusal.py`). An exception here would leave
+        the launch waiting for ever."""
+        try:
+            return self.arguments()
+        except Exception:
+            return refusal.arguments(traceback.format_exc())
+
+    def arguments(self) -> dp.RunStrategyArgs:
+        """The run arguments. Raises when the cell cannot run: an
+        unknown problem, a frozen playbook that changed, a daily quota
+        that is reached."""
         problem = panels.panel(self.panel).get(self.problem)
         if problem is None:
             raise ValueError(f"{self.problem} is not in panel {self.panel}")
@@ -205,17 +240,22 @@ class Job:
             request_timeout=self.request_timeout,
             parallel_tool_calls=self.parallel_tool_calls,
             max_tool_calls=self.max_tool_calls,
+            busy_retries=self.busy_retries,
         )
+        strategy, policy = "fresh_solver", "fresh_solver_policy"
+        if self.program:
+            variant = programs.resolve(self.program)
+            strategy, policy = variant.strategy, variant.policy
         return dp.RunStrategyArgs(
-            strategy="fresh_solver",
+            strategy=strategy,
             args=dict(
                 problem_file=problem.file,
                 theorem_name=problem.name,
                 assisted=self.assisted,
                 playbook=playbook,
-                turn_budget=self.num_requests,
+                turn_budget=self.announced_requests or self.num_requests,
             ),
-            policy="fresh_solver_policy",
+            policy=policy,
             policy_args=policy_args,
             budget=budget,
         )
@@ -255,12 +295,30 @@ def experiment(
     return ol.OmphalosExperiment(
         config_class=Job,
         configs=cells,
-        context=context(),
+        context=context(c.program for c in cells if c.program),
         output_dir=str(output.relative_to(ROOT)),
         config_naming=name,
         attempts=1,
         wait_for_slots=True,
     )
+
+
+def deferred(run: Path) -> set[str]:
+    """The cells of `run` that stopped on the daily quota before their
+    first request. They made no attempt: they are neither rows of the
+    matrix nor platform failures."""
+    names: set[str] = set()
+    configs = run / "configs"
+    if not configs.is_dir():
+        return names
+    for directory in configs.iterdir():
+        trace = directory / ol.EXCEPTION_FILE
+        if (
+            ol.ground_truth(directory) == "failed"
+            and DailyQuotaReached.__name__ in trace.read_text()
+        ):
+            names.add(directory.name)
+    return names
 
 
 #####
@@ -299,11 +357,14 @@ def require_prices(cells: Iterable[Job]) -> None:
 USAGE = """\
 usage: python -m <script> cells
        python -m <script> open <ceiling in dollars>
+       python -m <script> <batch> retry-deferred
        python -m <script> <batch> run --wait | status | rebuild
 
 cells   prints the cells of every batch; needs no ledger.
 open    creates the campaign's ledger with the ceiling Guille authorized.
-<batch> hands the rest of the line to the launcher."""
+<batch> retry-deferred queues again the cells that stopped on a daily
+        quota, and only those; `run --wait` then runs them.
+<batch> otherwise hands the rest of the line to the launcher."""
 
 
 def describe(batches: Mapping[str, Callable[[], list[Job]]]) -> list[str]:
@@ -345,7 +406,13 @@ def run_cli(
     elif action in batches:
         cells = batches[action]()
         require_prices(cells)
-        experiment(campaign, action, cells).run_cli()
+        launcher = experiment(campaign, action, cells)
+        if sys.argv[1:] == ["retry-deferred"]:
+            waiting = deferred(campaign_dir(campaign) / "runs" / action)
+            queued = launcher.retry_failed(waiting) if waiting else 0
+            print(f"{action}: {queued} deferred cell(s) queued again")
+            return
+        launcher.run_cli()
     else:
         raise SystemExit(
             f"Unknown batch {action!r}. Batches: {', '.join(batches)}.\n"

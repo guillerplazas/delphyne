@@ -12,12 +12,13 @@ Both agent harnesses use the same Python adapter and SQLite ledger.
 import json
 import math
 import os
+import re
 import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, cast, override
+from typing import Any, Literal, cast, override
 
 import openai
 from openai import omit
@@ -31,8 +32,10 @@ from delphyne.stdlib.models import (
     LLMOutput,
     LLMRequest,
     LLMResponse,
+    ModelPricing,
 )
 from runtime.admission_events import record
+from runtime.proof_blocks import NO_ANSWER
 
 
 class CampaignExhausted(RuntimeError):
@@ -145,9 +148,27 @@ class Ledger:
         cell: str = "",
         *,
         halt_on_billing_issue: bool = False,
+        free: bool = False,
     ) -> str:
-        if not math.isfinite(amount) or amount <= 0:
+        """Admit one request and return its receipt key.
+
+        `free` admits a reservation of zero dollars, for a model whose
+        registered rates are all zero (hosted at KIT). The request still
+        gets a receipt, so it counts against a daily request quota and
+        its usage is kept. Without `free` a zero amount raises: it would
+        mean a missing price.
+
+        `halt_on_billing_issue` refuses every reservation once some
+        receipt holds money whose charge is unknown or disputed. A
+        receipt that reserved nothing holds no money, so a timeout or a
+        rate-limit answer of a free model does not stop the campaign.
+        """
+        if not math.isfinite(amount) or amount < 0:
             raise ValueError("reservation must be positive")
+        if amount == 0 and not free:
+            raise ValueError("reservation must be positive")
+        if amount > 0 and free:
+            raise ValueError("a free request reserves nothing")
         deadline = time.monotonic() + 1800
         while True:
             with self.connect() as db:
@@ -155,9 +176,11 @@ class Ledger:
                 if (
                     halt_on_billing_issue
                     and db.execute(
-                        "SELECT 1 FROM receipts WHERE status='unknown_charge' "
+                        "SELECT 1 FROM receipts WHERE reserved > 0 AND ("
+                        "status='unknown_charge' "
                         "OR charged > reserved + 1e-9 "
-                        "OR json_extract(usage, '$.exception') IS NOT NULL LIMIT 1"
+                        "OR json_extract(usage, '$.exception') IS NOT NULL"
+                        ") LIMIT 1"
                     ).fetchone()
                 ):
                     raise CampaignExhausted(
@@ -287,6 +310,9 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
     max_tool_calls: int | None = None
     """Keep at most this many distinct tool calls of a reply (see
     `limit_tool_calls`); `None` keeps the reply as received."""
+    tool_call_ids: Literal["alnum9"] | None = None
+    """Form of the tool-call ids sent back in the conversation; `None`
+    sends Delphyne's (`call_1`, `call_2`, ...). See `alnum9_call_ids`."""
 
     def _input_bound(self, req: LLMRequest) -> int:
         inp, _ = oa.translate_chat_for_responses(
@@ -346,6 +372,8 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
         fmt = oa._responses_response_format(  # pyright: ignore[reportPrivateUsage]
             req.structured_output, self.no_json_schema
         )
+        if self.tool_call_ids == "alnum9":
+            inp = alnum9_call_ids(inp)
         bound_input = self._input_bound(req)
         bound = (
             bound_input * self.pricing.dollars_per_input_token
@@ -359,6 +387,7 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
             bound,
             self.cell,
             halt_on_billing_issue=self.halt_on_billing_issue,
+            free=is_free(self.pricing),
         )
         record(
             "model",
@@ -412,7 +441,7 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
                 "rejected" if rejected else "unknown_charge",
                 receipt=key,
             )
-            if isinstance(ex, (openai.RateLimitError, openai.APITimeoutError)):
+            if busy(ex, free=is_free(self.pricing)):
                 raise LLMBusyException(ex) from ex
             raise
         usage = response.usage
@@ -476,6 +505,8 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
             truncated=response.status == "incomplete",
         )
         output, parsed_log = self._parse_response(response, req)
+        if output is None and reasoning_only_cut_off(response):
+            output = LLMOutput(NO_ANSWER, finish_reason="length")
         if output is not None and self.max_tool_calls is not None:
             output = limit_tool_calls(output, self.max_tool_calls)
         return LLMResponse(
@@ -485,6 +516,74 @@ class CampaignResponsesModel(oa.OpenAIResponsesModel):
             response.model,
             usage.to_dict(),
         )
+
+
+def reasoning_only_cut_off(response: Any) -> bool:
+    """The reply reached the output limit while the model was still
+    reasoning: it holds no text and no tool call.
+
+    Delphyne returns no output for such a reply, and the search then has
+    nothing to continue from: the attempt ends, unsolved, without the
+    model being told. On the platform check of 2026-11-25 two of five
+    GLM attempts ended this way after their first request. The request
+    was answered and billed, so it is a turn like any other: the
+    transport returns `NO_ANSWER` in its place, the solver's parser
+    answers it with a message saying what happened
+    (`runtime/proof_blocks.py`), and the attempt goes on within its
+    request limit. A reply that was cut off after some text is not this
+    case; the proof-block reader already handles it.
+    """
+    details = getattr(response, "incomplete_details", None)
+    return (
+        getattr(response, "status", None) == "incomplete"
+        and getattr(details, "reason", None) == "max_output_tokens"
+    )
+
+
+def busy(ex: BaseException, *, free: bool) -> bool:
+    """Whether a refused request may be sent again
+    (`LLMBusyException`; the policy decides how often). A rate limit or
+    a timeout: yes. A server error (HTTP 5xx): only for a model without
+    a price, where a request that ran after all cannot be charged twice.
+    KIT's gateway answered 500, "Server Connection Error", to 5 of 206
+    cells on 25 and 26 November 2026."""
+    if isinstance(ex, (openai.RateLimitError, openai.APITimeoutError)):
+        return True
+    return free and isinstance(ex, openai.InternalServerError)
+
+
+def is_free(pricing: ModelPricing) -> bool:
+    """Every registered rate of the model is zero: a request costs no
+    money and reserves none (`Ledger.reserve`, `free`)."""
+    return (
+        pricing.dollars_per_input_token == 0
+        and pricing.dollars_per_cached_input_token == 0
+        and pricing.dollars_per_output_token == 0
+    )
+
+
+def alnum9_call_ids[T](inp: T) -> T:
+    """The request's input with every tool-call id rewritten to nine
+    letters and digits: `call_7` becomes `call00007`.
+
+    Why: the Mistral model hosted at KIT refuses any other form. Its
+    first request passes; the second, which sends back the first tool
+    call, is answered "Tool call id was call_1 but must be a-z, A-Z,
+    0-9, with a length of 9" (platform check, 2026-11-25). The rewriting
+    depends on the id alone, so a call keeps its id from one request to
+    the next and the conversation's prefix stays the same.
+    """
+
+    def rewritten(item: Any) -> Any:
+        entry = cast(dict[str, Any], item) if isinstance(item, dict) else {}
+        if "call_id" not in entry:
+            return cast(Any, item)
+        match = re.fullmatch(r"call_(\d{1,5})", str(entry["call_id"]))
+        if match is None:
+            raise ValueError(f"Unexpected tool-call id {entry['call_id']!r}")
+        return {**entry, "call_id": f"call{int(match[1]):05d}"}
+
+    return cast(T, [rewritten(item) for item in cast(list[Any], inp)])
 
 
 def limit_tool_calls(output: LLMOutput, limit: int) -> LLMOutput:

@@ -17,6 +17,14 @@ to every configuration:
 - `campaign`: configurations, cells, the ledger and the launcher.
 - `recheck`: the independent re-check of every reported proof.
 - `records`: the matrix of attempts read from a finished run.
+- `programs`: what a cell runs when it does not run the baseline: one
+  change to the program, written by Ladon (`ladon/v3/README.md`). The
+  solver gives it two hooks (`solve`, `halt` and `sent`) and one policy
+  wrapper (`fresh_policy`).
+- `models`: one row per model, and the baseline cell of each. Every
+  control of every experiment is built from it.
+- The registered campaigns: `q0_qualification`, `e1_matrix`, and Ladon's
+  `l0_calibration`, `l1_search`, `l1_independent`.
 
 Nothing here has been run against a model. Launching anything needs
 Guille's authorization (`AGENTS.md`, *Running experiments*).

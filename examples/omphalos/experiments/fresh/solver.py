@@ -33,6 +33,13 @@ What differs from the recorded programs, for both switches alike
 5. A proof refused for a forbidden command (`admit`, a new axiom, ...) is
    reported as that. Before, the model read "Failed to start session"
    with a failing tactic `None`.
+6. A call to the tool that Delphyne's translation invents to carry
+   feedback is dropped from a reply (`without_feedback_calls`). Before,
+   a model that made that call itself crashed the attempt.
+7. A reply cut off at the output limit while the model was still
+   reasoning is a rejected turn, and the model is told
+   (`runtime/campaign_budget.py`, `reasoning_only_cut_off`). Before, it
+   ended the attempt without a word.
 
 These are corrections of the harness, applied to every configuration, so
 a comparison between configurations is not affected by them. They do
@@ -45,12 +52,15 @@ dollar allowance. Every paid request goes through the campaign ledger
 without one.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from functools import cache
 from pathlib import Path
 
 import delphyne as dp
 import jinja2
+from delphyne.stdlib import models as md
+from delphyne.stdlib.openai_api import TOOL_CALL_NAME_FOR_USER_FEEDBACK
 
 from prove_ace import ProposeProofScriptACE, _ace_examples  # pyright: ignore[reportPrivateUsage]
 from prove_agentic import (
@@ -63,7 +73,11 @@ from prove_standard import ProofScript
 from runtime import pytanque_utils as pt, skills as sk
 from runtime.campaign_budget import CampaignResponsesModel
 from runtime.interaction import interact_checked
-from runtime.model_registry import OmphalosReasoningEffort, make_model
+from runtime.model_registry import (
+    OmphalosReasoningEffort,
+    kit_gateway_tool_call_ids,
+    make_model,
+)
 from runtime.paths import OMPHALOS_ROOT
 from runtime.proof_blocks import proof_block, scan
 from runtime.replay_admission import admission_observer, recorded_prompt
@@ -100,10 +114,46 @@ PROMPT_DIRS = (
 #####
 
 
-def _parser() -> dp.Parser[
-    dp.Response[ProofScript | dp.WrappedParseError, ReadSkill | SearchRocq]
-]:
-    return proof_block.wrap_errors.response_with(ReadSkill | SearchRocq)
+def without_feedback_calls(answer: dp.Answer) -> dp.Answer:
+    """`answer` without calls to the tool that does not exist.
+
+    Delphyne's Responses translation sends a verifier's rejection to the
+    model as the result of a tool call it invents for the purpose
+    (`TOOL_CALL_NAME_FOR_USER_FEEDBACK`). The model sees that call in
+    its own past replies. The Mistral model hosted at KIT then makes the
+    call itself, beside its next proof, to ask for the verdict (platform
+    check, 2026-11-25: the last reply of all five attempts). Delphyne
+    reads such a reply as a plain answer, the proof is checked, and the
+    rejection can then not be sent: the translation refuses feedback
+    after a reply that carries a tool call, and the attempt crashes.
+
+    The call asks for nothing the solver has, so it is dropped and the
+    reply is read as what it is: a proof, or real tool calls.
+    """
+    kept = tuple(
+        call
+        for call in answer.tool_calls
+        if call.name != TOOL_CALL_NAME_FOR_USER_FEEDBACK
+    )
+    if len(kept) == len(answer.tool_calls):
+        return answer
+    return replace(answer, tool_calls=kept)
+
+
+type _Reply = dp.Response[
+    ProofScript | dp.WrappedParseError, ReadSkill | SearchRocq
+]
+
+
+def _parser() -> dp.Parser[_Reply]:
+    parser: dp.Parser[_Reply] = proof_block.wrap_errors.response_with(
+        ReadSkill | SearchRocq
+    )
+
+    def parse(answer: dp.Answer) -> _Reply:
+        return parser.parse(without_feedback_calls(answer))
+
+    return replace(parser, parse=parse)
 
 
 @dataclass
@@ -290,21 +340,44 @@ def proposal_of(answer: dp.Answer) -> ProofScript | None:
 #####
 
 
-@dp.strategy
-def fresh_solver(
+def solve(
     problem_file: str,
     theorem_name: str,
     assisted: bool = False,
     playbook: str = "",
     turn_budget: int = NUM_REQUESTS,
-) -> dp.Strategy[dp.Branch, dp.PromptingPolicy, str]:
+    *,
+    halt: Callable[[dp.AnswerPrefix, dp.InteractStats], bool] | None = None,
+    sent: Callable[[dp.AnswerPrefix], dp.AnswerPrefix] | None = None,
+) -> dp.Strategy[dp.Branch | dp.Fail, dp.PromptingPolicy, str]:
+    """The solver's conversation, to be inlined in a strategy with
+    `yield from`. Without the two keyword arguments it is the baseline.
+
+    They are what a program variant (`experiments/fresh/programs.py`)
+    may change without copying the conversation:
+
+    - `halt` is asked before each request with the conversation so far;
+      `True` ends the attempt there (`runtime/interaction.py`).
+    - `sent` maps the conversation so far to the history the next
+      request carries. The conversation itself is kept whole; only what
+      the model is shown changes.
+
+    A variant that needs more than these writes its own conversation
+    with `interact_checked`.
+    """
     spec = pt.parse_problem(problem_file, True)
     available = sk.list_skills()
     query_type = FreshAssistedProof if assisted else FreshPlainProof
     return (
         yield from interact_checked(
             step=lambda prefix, _: query_type(
-                spec, available, "core", turn_budget, prefix, playbook, 2
+                spec,
+                available,
+                "core",
+                turn_budget,
+                prefix if sent is None else sent(prefix),
+                playbook,
+                2,
             ).using(dp.ambient_pp),
             process=lambda script, _: checked_script(
                 problem_file, theorem_name, script, assisted
@@ -319,6 +392,22 @@ def fresh_solver(
             },
             proposal=proposal_of,
             describe=lambda error: describe_rejection(error, assisted),
+            halt=halt,
+        )
+    )
+
+
+@dp.strategy
+def fresh_solver(
+    problem_file: str,
+    theorem_name: str,
+    assisted: bool = False,
+    playbook: str = "",
+    turn_budget: int = NUM_REQUESTS,
+) -> dp.Strategy[dp.Branch | dp.Fail, dp.PromptingPolicy, str]:
+    return (
+        yield from solve(
+            problem_file, theorem_name, assisted, playbook, turn_budget
         )
     )
 
@@ -365,8 +454,109 @@ def fresh_model(
         request_timeout=request_timeout,
         parallel_tool_calls=parallel_tool_calls,
         max_tool_calls=max_tool_calls,
+        tool_call_ids=kit_gateway_tool_call_ids(model_name),
     )
     return CampaignResponsesModel(**values)
+
+
+def fresh_limits(
+    num_requests: int = NUM_REQUESTS, dollar_allowance: float | None = None
+) -> dict[str, float]:
+    """The limits of one attempt: a number of requests and, if given, a
+    dollar allowance."""
+    limits: dict[str, float] = {dp.NUM_REQUESTS: float(num_requests)}
+    if dollar_allowance is not None:
+        limits[dp.DOLLAR_PRICE] = dollar_allowance
+    return limits
+
+
+def fresh_prompting(
+    model_name: str,
+    reasoning_effort: OmphalosReasoningEffort | None,
+    snapshots: str,
+    output_tokens: int = OUTPUT_TOKENS,
+    request_timeout: float = 600,
+    parallel_tool_calls: bool | None = None,
+    max_tool_calls: int | None = None,
+    busy_retries: int = 0,
+) -> dp.PromptingPolicy:
+    """How every fresh attempt asks the model: one request per query,
+    under the campaign ledger, each settled response kept in `snapshots`.
+
+    `busy_retries` repeats a request the provider refused as busy (a
+    rate limit or a timeout), with waits of 5, 10, 20, ... seconds. Each
+    try has its own receipt. It is for the models hosted at KIT, which
+    are free and rate-limited; for a paid model it stays 0, because a
+    request that timed out may have been charged.
+    """
+    model = fresh_model(
+        model_name,
+        reasoning_effort,
+        output_tokens,
+        request_timeout,
+        parallel_tool_calls,
+        max_tool_calls,
+    )
+    asked: md.LLM = (
+        md.WithRetry(model, num_attempts=busy_retries, base_delay_seconds=5.0)
+        if busy_retries > 0
+        else model
+    )
+    normal = dp.few_shot(
+        asked,
+        max_requests=1,
+        select_examples=_ace_examples(),
+        tag_user_feedback_messages=True,
+    )
+    return recorded_prompt(normal, model, str(Path(snapshots)))
+
+
+def fresh_policy[N: dp.Node](
+    search: dp.SearchPolicy[N],
+    model_name: str,
+    reasoning_effort: OmphalosReasoningEffort | None,
+    snapshots: str,
+    num_requests: int = NUM_REQUESTS,
+    dollar_allowance: float | None = None,
+    output_tokens: int = OUTPUT_TOKENS,
+    request_timeout: float = 600,
+    parallel_tool_calls: bool | None = None,
+    max_tool_calls: int | None = None,
+    busy_retries: int = 0,
+) -> dp.Policy[N, dp.PromptingPolicy]:
+    """`search` under the limits, the ledger and the snapshots of every
+    fresh attempt. The baseline's policy is this with depth-first
+    search; a program variant (`experiments/fresh/programs.py`) passes
+    its own search and nothing else, so its budget and its receipts are
+    the baseline's.
+
+    The attempt stops after `num_requests` requests and, if given, once
+    `dollar_allowance` is spent. The allowance is a stopping threshold
+    checked between requests, not a ceiling on the bill: the request
+    that crosses it still runs.
+
+    `snapshots` is the folder where each settled response is kept before
+    Delphyne flushes its own cache, so that an interrupted attempt
+    resumes from what was paid for (`runtime/replay_admission.py`).
+    """
+    limits = fresh_limits(num_requests, dollar_allowance)
+    return (
+        dp.with_budget(dp.BudgetLimit(limits))
+        @ admission_observer(limits)
+        @ (
+            search
+            & fresh_prompting(
+                model_name,
+                reasoning_effort,
+                snapshots,
+                output_tokens,
+                request_timeout,
+                parallel_tool_calls,
+                max_tool_calls,
+                busy_retries,
+            )
+        )
+    )
 
 
 @dp.ensure_compatible(fresh_solver)
@@ -380,36 +570,20 @@ def fresh_solver_policy(
     request_timeout: float = 600,
     parallel_tool_calls: bool | None = None,
     max_tool_calls: int | None = None,
-) -> dp.Policy[dp.Branch, dp.PromptingPolicy]:
-    """Depth-first search (one conversation), stopped after
-    `num_requests` requests and, if given, once `dollar_allowance` is
-    spent. The allowance is a stopping threshold checked between
-    requests, not a ceiling on the bill: the request that crosses it
-    still runs.
-
-    `snapshots` is the folder where each settled response is kept before
-    Delphyne flushes its own cache, so that an interrupted attempt
-    resumes from what was paid for (`runtime/replay_admission.py`).
-    """
-    model = fresh_model(
+    busy_retries: int = 0,
+) -> dp.Policy[dp.Branch | dp.Fail, dp.PromptingPolicy]:
+    """The baseline's policy: depth-first search, one conversation
+    (`fresh_policy`)."""
+    return fresh_policy(
+        dp.dfs(),
         model_name,
         reasoning_effort,
+        snapshots,
+        num_requests,
+        dollar_allowance,
         output_tokens,
         request_timeout,
         parallel_tool_calls,
         max_tool_calls,
-    )
-    normal = dp.few_shot(
-        model,
-        max_requests=1,
-        select_examples=_ace_examples(),
-        tag_user_feedback_messages=True,
-    )
-    limits: dict[str, float] = {dp.NUM_REQUESTS: float(num_requests)}
-    if dollar_allowance is not None:
-        limits[dp.DOLLAR_PRICE] = dollar_allowance
-    return (
-        dp.with_budget(dp.BudgetLimit(limits))
-        @ admission_observer(limits)
-        @ (dp.dfs() & recorded_prompt(normal, model, str(Path(snapshots))))
+        busy_retries,
     )

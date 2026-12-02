@@ -113,6 +113,13 @@ class Cell:
             and self.verified is not False
         )
 
+    @property
+    def certified(self) -> bool:
+        """A proof that the independent re-check passed. `proved` also
+        accepts a proof without a re-check, for the recorded attempts,
+        which have none; a fresh run is read with this one."""
+        return self.proved and self.verified is True
+
     def cut(self, requests: int) -> Cut:
         """The attempt as it would have ended under a limit of `requests`.
 

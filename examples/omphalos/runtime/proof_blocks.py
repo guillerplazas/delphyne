@@ -30,6 +30,10 @@ Rules:
   earlier block is a draft the model had already moved past.
 - A reply without any `rocq` or `coq` opener is read by Delphyne's
   extractor, unchanged, so plain fences keep working.
+- A reply that was cut off before any answer (`NO_ANSWER`) is told so
+  (`REASONING_CUT_OFF`). Before 2026-11-25 such a reply ended the attempt
+  without a word: two of five GLM attempts of the platform check ended
+  after one request, 32,768 output tokens of reasoning and nothing else.
 
 Measured on the 14,235 recorded replies of the audit's trainX and
 validationX attempts (2026-11-23): the two readings agree on 14,175. The
@@ -56,6 +60,23 @@ CUT_OFF = (
     "The last code block of your message is not closed: the message was "
     "cut off, most likely at the output limit, so nothing was checked. "
     "Reply with a shorter message that ends with the complete proof in "
+    "one fenced code block."
+)
+
+
+NO_ANSWER = (
+    "[No answer: this reply was cut off at the output limit before "
+    "anything but reasoning was written.]"
+)
+"""What stands in the conversation for a reply that the output limit cut
+off while the model was still reasoning, so that it holds no text and no
+tool call. The transport puts it there (`runtime/campaign_budget.py`,
+`reasoning_only_cut_off`); `final_block` answers it with
+`REASONING_CUT_OFF`."""
+REASONING_CUT_OFF = (
+    "Your last reply was cut off at the output limit before you wrote "
+    "any answer: all of it went into reasoning, so nothing was checked. "
+    "Think more briefly, and end your message with the complete proof in "
     "one fenced code block."
 )
 
@@ -98,6 +119,10 @@ def scan(text: str) -> Blocks:
 
 def final_block(text: str) -> str | dp.ParseError:
     """The last complete block, or the reason there is none."""
+    if text.strip() == NO_ANSWER:
+        return dp.ParseError(
+            description=REASONING_CUT_OFF, meta={"source": text}
+        )
     blocks = scan(text)
     if blocks.last is not None:
         return blocks.last

@@ -7,6 +7,9 @@ daily quota, and the matrix read back from a run's files
 import hashlib
 import json
 import math
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -66,7 +69,14 @@ def _job(campaign: str, **changes: object) -> fc.Job:
 def test_panels_have_the_planned_sizes_and_no_overlap() -> None:
     sizes = {name: len(panels.panel(name)) for name in panels.PANELS}
     assert sizes == dict(
-        trainX=40, validationX=40, ladonX=40, fit=40, check=80, matrix=120
+        trainX=40,
+        validationX=40,
+        ladonX=40,
+        fit=40,
+        fit_design=100,
+        fit_screen=100,
+        check=80,
+        matrix=120,
     )
     matrix = panels.panel("matrix")
     assert set(matrix) == set(panels.panel("fit")) | set(panels.panel("check"))
@@ -146,9 +156,9 @@ def test_a_cell_becomes_the_fresh_solver_under_the_ledger_policy(
 
 def test_unknown_problems_and_panels_do_not_run(campaign: str) -> None:
     with pytest.raises(ValueError, match="not in panel"):
-        _job(campaign, problem="no_such_theorem").instantiate(None)
+        _job(campaign, problem="no_such_theorem").arguments()
     with pytest.raises(ValueError, match="Unknown panel"):
-        _job(campaign, panel="testX").instantiate(None)
+        _job(campaign, panel="testX").arguments()
     with pytest.raises(ValueError, match="Invalid campaign name"):
         fc.campaign_dir("../elsewhere")
 
@@ -161,7 +171,110 @@ def test_a_changed_playbook_does_not_run(campaign: str) -> None:
     assert job.instantiate(None).args["playbook"] == "- rule one"
     book.write_text(json.dumps({"text": "- rule two"}))
     with pytest.raises(ValueError, match="frozen playbook changed"):
-        job.instantiate(None)
+        job.arguments()
+
+
+def test_a_cell_that_cannot_be_set_up_is_refused_inside_the_run(
+    campaign: str,
+) -> None:
+    """The launcher asks for a cell's arguments outside the block that
+    records a run's exception, so `instantiate` must not raise: it hands
+    the error to a policy that raises it inside the run."""
+    from experiments.fresh import refusal
+
+    args = _job(campaign, problem="no_such_theorem").instantiate(None)
+    assert (args.strategy, args.policy) == ("no_attempt", "refuse")
+    reason = str(args.policy_args["reason"])
+    assert "ValueError" in reason and "not in panel" in reason
+    with pytest.raises(refusal.CellRefused, match="not in panel"):
+        refusal.refuse(reason)
+    # The launcher finds both names in the campaign's context.
+    assert "experiments.fresh.refusal" in fc.context().modules
+    assert _job(campaign).instantiate(None).strategy == "fresh_solver"
+
+
+QUOTA_LAUNCH = """
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import experiments.common.omphalos_launch as ol
+from experiments.fresh import campaign as fc, models, panels
+
+root = Path(sys.argv[1])
+fc.CAMPAIGNS = root
+ol.LOG_DIR = root / "logs"
+fc.open_ledger("c", 1.0)
+fc.activate("c")
+template = replace(
+    models.candidate("glm-flash").job("c", "trainX"), daily_requests=1
+)
+cells = [
+    replace(template, problem=p) for p in list(panels.panel("trainX"))[:3]
+]
+run = root / "c" / "runs" / "b"
+launcher = ol.OmphalosExperiment(
+    config_class=fc.Job,
+    configs=cells,
+    context=fc.context(),
+    output_dir=str(run),
+    config_naming=fc.name,
+    attempts=1,
+    needs_rocq=False,
+)
+launcher.load()
+launcher.resume(max_workers=2, log_progress=False)
+print("deferred", len(fc.deferred(run)))
+"""
+
+
+def test_a_launch_ends_when_the_daily_quota_stops_its_cells(
+    tmp_path: Path,
+) -> None:
+    """A real launch, with its pool of workers, whose cells all stop on
+    the daily quota: it ends, and every cell is deferred. On 2026-11-26
+    the first real quota stop escaped the worker and the launch waited
+    for two hours, until it was interrupted by hand. No model is called:
+    the quota stops each cell before its first request."""
+    done = subprocess.run(
+        [sys.executable, "-c", QUOTA_LAUNCH, str(tmp_path)],
+        cwd=fc.ROOT,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(fc.ROOT),
+            "OMPHALOS_SLOT_DIR": str(tmp_path / "slots"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "deferred 3" in done.stdout
+
+
+def test_a_server_error_is_busy_only_where_nothing_is_charged() -> None:
+    """KIT's gateway answers HTTP 500 now and then. For a model without
+    a price the request is sent again like a timeout; for a paid model
+    it is not, because the first request may have run and been charged.
+    """
+    import httpx
+    import openai
+
+    from runtime.campaign_budget import busy
+
+    request = httpx.Request("POST", "https://example.invalid/responses")
+
+    def status(code: int) -> httpx.Response:
+        return httpx.Response(code, request=request)
+
+    server = openai.InternalServerError("x", response=status(500), body=None)
+    limit = openai.RateLimitError("x", response=status(429), body=None)
+    refused = openai.BadRequestError("x", response=status(400), body=None)
+    assert busy(server, free=True) and not busy(server, free=False)
+    for free in (True, False):
+        assert busy(limit, free=free)
+        assert busy(openai.APITimeoutError(request), free=free)
+        assert not busy(refused, free=free)
 
 
 #####
@@ -202,7 +315,7 @@ def test_a_rate_limited_model_stops_before_its_daily_quota(
     with pytest.raises(fc.DailyQuotaReached, match="9 requests today"):
         local.check_quota()
     with pytest.raises(fc.DailyQuotaReached):
-        local.instantiate(None)
+        local.arguments()
     # Another model's requests do not count, and no quota means no check.
     replace(local, model_name="kit:kit.glm-5.3-flash").check_quota()
     replace(local, daily_requests=None).check_quota()
@@ -393,10 +506,135 @@ def test_rate_limited_models_carry_their_limits() -> None:
     assert limited.parallel_tool_calls is False
     assert limited.max_tool_calls == models.LOCAL_TOOL_CALLS
     assert limited.daily_requests == models.LOCAL_DAILY_REQUESTS
+    assert limited.busy_retries == models.LOCAL_BUSY_RETRIES
     plain = models.candidate(models.REFERENCE).job("c", "trainX")
     assert plain.parallel_tool_calls is None
     assert plain.max_tool_calls is None and plain.daily_requests is None
     assert plain.dollar_allowance is None and not plain.assisted
+    # A paid request that timed out may have been charged: no repeat.
+    assert plain.busy_retries == 0
+    # Mistral is hosted at KIT without a stated rate limit: it repeats a
+    # busy request but carries no quota.
+    mistral = models.candidate("mistral-small").job("c", "trainX")
+    assert mistral.busy_retries == models.LOCAL_BUSY_RETRIES
+    assert mistral.daily_requests is None and mistral.program == ""
+
+
+def test_the_three_free_models_can_be_launched() -> None:
+    free = [r.model_name for r in models.CANDIDATES if r.hosted_at_kit]
+    assert len(free) == 3
+    assert fc.unpriced(free) == []
+
+
+def test_a_free_request_reserves_nothing_and_never_stops_the_campaign(
+    campaign: str,
+) -> None:
+    """The three models hosted at KIT cost nothing. Before 2026-11-25 a
+    zero price made the ledger refuse their first request, and one
+    timeout stopped every later request of the campaign."""
+    ledger = fc.open_ledger(campaign, 5.0)
+    with pytest.raises(ValueError, match="must be positive"):
+        ledger.reserve(fc.STAGE, "kit.glm-5.3-flash", 0.0, "cell")
+    with pytest.raises(ValueError, match="reserves nothing"):
+        ledger.reserve(fc.STAGE, "kit.glm-5.3-flash", 0.01, "cell", free=True)
+    # A timeout: the charge is unknown, and for a free model it is zero.
+    key = ledger.reserve(
+        fc.STAGE,
+        "kit.glm-5.3-flash",
+        0.0,
+        "cell",
+        free=True,
+        halt_on_billing_issue=True,
+    )
+    ledger.settle(key, None, {"exception": "APITimeoutError"})
+    # A rate-limit answer.
+    key = ledger.reserve(
+        fc.STAGE,
+        "kit.glm-5.3-flash",
+        0.0,
+        "cell",
+        free=True,
+        halt_on_billing_issue=True,
+    )
+    ledger.settle(key, 0.0, {"exception": "RateLimitError"})
+    # Free and paid requests are still admitted.
+    key = ledger.reserve(
+        fc.STAGE,
+        "kit.glm-5.3-flash",
+        0.0,
+        "cell",
+        free=True,
+        halt_on_billing_issue=True,
+    )
+    ledger.settle(key, 0.0, {"input_tokens": 10, "output_tokens": 1})
+    paid = ledger.reserve(
+        fc.STAGE,
+        "azure.gpt-5.6-luna",
+        0.01,
+        "cell",
+        halt_on_billing_issue=True,
+    )
+    assert math.isclose(ledger.summary()["liability"], 0.01)
+    # Every try counts against the daily quota, whatever its outcome.
+    assert fc.requests_today(ledger.path, "kit.glm-5.3-flash") == 3
+    # A paid request whose charge is unknown still stops the campaign.
+    ledger.settle(paid, None, {"exception": "APITimeoutError"})
+    with pytest.raises(Exception, match="requires reconciliation"):
+        ledger.reserve(
+            fc.STAGE,
+            "kit.glm-5.3-flash",
+            0.0,
+            "cell",
+            free=True,
+            halt_on_billing_issue=True,
+        )
+
+
+def test_a_cell_stopped_by_the_quota_is_deferred_not_failed(
+    campaign: str,
+) -> None:
+    run = fc.campaign_dir(campaign) / "runs" / "batch"
+    stopped = f"trainX__glm__{PROBLEM}__draw0"
+    failed = f"trainX__glm__{PROBLEM}__draw1"
+    for name, text in (
+        (stopped, "experiments.fresh.campaign.DailyQuotaReached: glm: 990"),
+        (failed, "LLMBusyException"),
+    ):
+        (run / "configs" / name).mkdir(parents=True)
+        (run / "configs" / name / "exception.txt").write_text(text)
+    assert fc.deferred(run) == {stopped}
+    assert fc.deferred(run / "missing") == set()
+    read = records.cells(run)
+    # The stopped cell made no attempt: it is pending, not a failed row.
+    assert read.pending == [stopped]
+    assert [c.platform_failed for c in read.cells] == [True]
+
+
+def test_a_variant_cell_announces_and_limits_as_registered(
+    campaign: str,
+) -> None:
+    fc.open_ledger(campaign, 5.0)
+    fc.activate(campaign)
+    capped = _job(campaign, num_requests=16, announced_requests=32)
+    args = capped.instantiate(None)
+    assert args.args["turn_budget"] == 32
+    assert args.policy_args["num_requests"] == 16
+    assert args.budget == {dp.NUM_REQUESTS: 16.0}
+    plain = _job(campaign).instantiate(None)
+    assert plain.args["turn_budget"] == 32
+    assert plain.policy_args["busy_retries"] == 0
+
+
+def test_a_proof_counts_as_certified_only_after_its_re_check() -> None:
+    from tools.analysis.matrix import Cell
+
+    def cell(verified: bool | None) -> Cell:
+        return Cell("c", "p", 0, True, (0.01,), verified=verified)
+
+    assert cell(True).certified and cell(True).proved
+    # The recorded attempts have no re-check: `proved` reads them.
+    assert cell(None).proved and not cell(None).certified
+    assert not cell(False).proved and not cell(False).certified
 
 
 def test_the_qualification_cells_are_the_registered_ones() -> None:
@@ -494,3 +732,141 @@ def test_the_registered_models_without_a_price_are_named() -> None:
     missing = fc.unpriced(names)
     assert not {f"kit:{m}" for m in priced} & set(missing)
     assert fc.unpriced(["gpt-5.6-luna"]) == ["gpt-5.6-luna"]
+
+
+def test_the_second_draw_deals_three_arms_over_the_same_problems() -> None:
+    """The second probe of the two rate-limited models: every problem of
+    the spread has its three cells next to each other, so a batch
+    stopped halfway is still paired; the effort arm is GLM's baseline
+    cell with another effort and nothing else."""
+    from experiments.fresh import l0_calibration as l0
+
+    cells = l0.second_draw()
+    problems = l0.spread_problems()
+    assert len(cells) == 3 * len(problems) == 120
+    for i, problem in enumerate(problems):
+        trio = cells[3 * i : 3 * i + 3]
+        assert [c.problem for c in trio] == [problem] * 3
+        assert [(c.configuration, c.draw) for c in trio] == [
+            ("glm-flash.low", 0),
+            ("glm-flash", 1),
+            ("deepseek-flash", 1),
+        ]
+    low, unchanged = cells[0], cells[1]
+    assert low.reasoning_effort == "low"
+    assert unchanged.reasoning_effort is None
+    assert (
+        replace(low, configuration="glm-flash", reasoning_effort=None, draw=1)
+        == unchanged
+    )
+    # No cell of an earlier batch is run again.
+    earlier = {fc.name(c, None) for c in l0.spread() + l0.spread_others()}
+    assert not earlier & {fc.name(c, None) for c in cells}
+
+
+def test_the_probes_keep_the_cells_that_ran_when_a_row_gets_an_effort() -> (
+    None
+):
+    """GLM's row carries reasoning effort low since 2026-12-01. The four
+    probe batches ran before with no setting, and their scripts must go
+    on producing those cells: a status or a resumed launch reads them."""
+    from experiments.fresh import l0_calibration as l0
+
+    assert models.candidate("glm-flash").effort == "low"
+    ran = l0.platform() + l0.spread() + l0.spread_others() + l0.second_draw()
+    assert len(ran) == 15 + 40 + 80 + 120
+    for cell in ran:
+        low = cell.configuration == "glm-flash.low"
+        assert cell.reasoning_effort == ("low" if low else None)
+    assert {c.configuration for c in l0.spread()} == {"mistral-small"}
+    assert {c.configuration for c in l0.spread_others()} == {
+        "deepseek-flash",
+        "glm-flash",
+    }
+
+
+def test_the_calibration_runs_the_workhorse_at_its_registered_size() -> None:
+    """Registered on 2026-12-01: GLM at effort low; two draws on
+    fit_design with the positive control dealt beside each cell, four on
+    fit_screen."""
+    from experiments.fresh import l0_calibration as l0
+
+    cells = l0.baseline()
+    template = models.candidate("glm-flash").job(l0.CAMPAIGN, "fit_design")
+    assert template.reasoning_effort == "low"
+    count: dict[tuple[str, str], set[int]] = {}
+    for cell in cells:
+        assert cell.model_name == template.model_name
+        assert cell.reasoning_effort == "low"
+        assert cell.daily_requests == models.LOCAL_DAILY_REQUESTS
+        count.setdefault((cell.panel, cell.configuration), set()).add(
+            cell.draw
+        )
+    assert count == {
+        ("fit_design", "glm-flash"): {0, 1},
+        ("fit_design", "glm-flash.cap16"): {0, 1},
+        ("fit_screen", "glm-flash"): {0, 1, 2, 3},
+    }
+    assert len(cells) == 200 + 200 + 400
+    design = [c for c in cells if c.panel == "fit_design"]
+    for plain, capped in zip(design[::2], design[1::2]):
+        assert (plain.problem, plain.draw) == (capped.problem, capped.draw)
+        assert (
+            replace(
+                plain,
+                configuration="glm-flash.cap16",
+                num_requests=16,
+                announced_requests=fc.NUM_REQUESTS,
+            )
+            == capped
+        )
+    assert {c.configuration for c in l0.check()} == {"glm-flash"}
+    assert {c.configuration for c in l0.late()} == {"glm-flash.late"}
+
+
+def test_every_registered_campaign_takes_its_control_from_the_one_baseline() -> (
+    None
+):
+    """Ladon, ACE and the plan's other experiments compare against the
+    same agentic baseline: the cell `models.candidate(<model>).job`
+    builds. A registered cell may differ from it in what its experiment
+    varies, and in nothing else. Both earlier Ladons ran the completion
+    agent while the other experiments ran other programs."""
+    from experiments.fresh import l0_calibration
+
+    varied = {
+        "problem",
+        "draw",
+        "configuration",
+        "reasoning_effort",  # the effort comparison of the qualification
+        "num_requests",  # the positive control of the calibration
+        "announced_requests",
+    }
+    by_model = {row.model_name: row for row in models.CANDIDATES}
+    scripts = (q0_qualification, e1_matrix, l0_calibration)
+    cells = [
+        c for s in scripts for build in s.BATCHES.values() for c in build()
+    ]
+    assert len(cells) > 5000
+    for cell in cells:
+        baseline = by_model[cell.model_name].job(cell.campaign, cell.panel)
+        differing = {
+            name
+            for name in baseline.__dataclass_fields__
+            if getattr(baseline, name) != getattr(cell, name)
+        }
+        assert differing <= varied, (fc.name(cell, None), differing)
+        assert not cell.assisted and not cell.book_file and not cell.program
+    # An ACE cell is the baseline cell with a frozen book; a Ladon cell
+    # is the baseline cell with a program. Neither changes anything else.
+    baseline = models.candidate(models.REFERENCE).job("c", "check")
+    for changes in (
+        {"book_file": "b.json", "book_sha": "0"},
+        {"program": "x"},
+    ):
+        changed = replace(baseline, **changes)  # type: ignore[arg-type]
+        assert {
+            name
+            for name in baseline.__dataclass_fields__
+            if getattr(baseline, name) != getattr(changed, name)
+        } == set(changes)

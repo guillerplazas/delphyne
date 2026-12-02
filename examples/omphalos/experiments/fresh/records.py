@@ -24,7 +24,9 @@ What each column rests on:
 - **wall_seconds**: end minus start of the cell in the run's state file.
 
 A cell that has not finished is not a row: `cells` returns it in
-`pending`, and a matrix with pending cells is incomplete.
+`pending`, and a matrix with pending cells is incomplete. A cell that
+stopped on a daily quota before its first request (`campaign.deferred`)
+is pending too: it made no attempt.
 
 No model call, no prover call.
 
@@ -46,7 +48,7 @@ import yaml
 import tools.analysis.matrix as mx
 import tools.analysis.stop_rule_replay as sr
 from experiments.common import omphalos_launch as ol
-from experiments.fresh.campaign import campaign_dir
+from experiments.fresh.campaign import campaign_dir, deferred
 from experiments.fresh.recheck import CERTIFICATE
 from runtime.campaign_budget import Ledger
 from runtime.model_registry import kit_gateway_cost
@@ -72,6 +74,24 @@ def _succeeded(result: Path) -> bool:
     head = _result_head(result)
     match = re.search(r"(?m)^\s*success:\s*(\S+)\s*$", head)
     return match is not None and match.group(1).lower() == "true"
+
+
+def cell_name(name: str) -> tuple[str, str, str, int]:
+    """Panel, configuration, problem and draw of a cell folder's name."""
+    match = _NAME.match(name)
+    if match is None:
+        raise ValueError(f"Not a fresh cell name: {name}")
+    return (
+        match["panel"],
+        match["configuration"],
+        match["problem"],
+        int(match["draw"]),
+    )
+
+
+def succeeded(result: Path) -> bool:
+    """Whether a cell's result file reports a proof."""
+    return _succeeded(result)
 
 
 def _tariff(ledger: Path) -> tuple[dict[str, float], bool]:
@@ -112,12 +132,13 @@ def cells(run: Path, ledger: Path | None = None) -> Run:
     tariff, exact = _tariff(ledger) if ledger is not None else ({}, True)
     rows: list[mx.Cell] = []
     pending: list[str] = []
+    waiting = deferred(run)
     for directory in sorted((run / "configs").iterdir()):
         match = _NAME.match(directory.name)
         if match is None:
             raise ValueError(f"Not a fresh cell name: {directory.name}")
         truth = ol.ground_truth(directory)
-        if truth == "todo":
+        if truth == "todo" or directory.name in waiting:
             pending.append(directory.name)
             continue
         cache = directory / "cache.yaml"
@@ -165,12 +186,16 @@ def main() -> None:
     mx.write_csv(matrix, args.csv)
     print(mx.render(matrix))
     unverified = sum(c.solved and c.verified is None for c in run.cells)
-    if unverified:
-        print(f"{unverified} reported proofs have no re-check yet.")
     if not run.tariff_exact:
         print("Tariff costs are lower bounds: cache writes were not reported.")
     if run.pending:
         print(f"INCOMPLETE: {len(run.pending)} cells have not finished.")
+    if unverified:
+        print(
+            f"INCOMPLETE: {unverified} reported proofs have no re-check. "
+            "Run python -m experiments.fresh.recheck before reading proofs."
+        )
+    if run.pending or unverified:
         raise SystemExit(1)
 
 

@@ -25,6 +25,12 @@ model never saw (2026-11-23, prover only).
 Everything else follows `delphyne.stdlib.search.interactive.interact`
 (no feedback nodes: the solver's policies do not use them). The loop is
 meant to be inlined in a strategy, like the original.
+
+A second, optional difference: `halt`. A program variant that ends an
+attempt early (a stop rule; `experiments/fresh/programs.py`) passes a
+function that is asked before each request, with the conversation so
+far. When it answers yes the attempt fails there, without the request.
+The baseline passes none, and the loop is then the one described above.
 """
 
 # pyright: strict
@@ -52,7 +58,8 @@ def interact_checked[P, A, B, T: md.AbstractTool[Any]](
     tools: Mapping[type[T], Callable[[Any], dp.Opaque[P, Any]]],
     proposal: Callable[[dp.Answer], A | None],
     describe: Callable[[dp.Error], str],
-) -> dp.Strategy[dp.Branch, P, B]:
+    halt: Callable[[dp.AnswerPrefix, dp.InteractStats], bool] | None = None,
+) -> dp.Strategy[dp.Branch | dp.Fail, P, B]:
     """
     Parameters:
         step: As in `interact`: the query for the next reply, given the
@@ -64,11 +71,15 @@ def interact_checked[P, A, B, T: md.AbstractTool[Any]](
             tool calls, or returns `None` when there is none to check.
         describe: Renders a rejection as the text appended to the last
             tool result.
+        halt: Asked before each request with the conversation so far;
+            `True` ends the attempt without a result. `None` never does.
     """
     prefix: dp.AnswerPrefix = []
     stats = dp.InteractStats(num_rejected=0, num_tool_call_rounds=0)
 
     while True:
+        if halt is not None and halt(prefix, stats):
+            yield from dp.fail("halted", message="Stopped by the program.")
         resp = yield from dp.branch(step(prefix, stats))
         prefix.append(dp.OracleMessage("oracle", resp.answer))
 
