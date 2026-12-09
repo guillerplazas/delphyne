@@ -90,6 +90,12 @@ Only the rules binding today. Closed campaign authorizations are in
   be checked against the canonical report (*Canonical configuration*)
   before it is cited.
 - **Promotion:** no default promotion without Guille.
+- **Reference proofs** (`reference_proofs/`, 2026-12-08): encrypted,
+  checked proofs of the open problems, for ACE with ground truth. No
+  agent reads, decrypts or releases one; only the Reflector of a listed
+  experiment gets one. Agents add proofs and run `audit` and `scan`
+  (`tools/data/reference_proofs.py`); a hook guards the rest. Never a
+  plain proof in this tree. Rules: `reference_proofs/README.md`.
 - **Ladon:** `ladon/AGENTS.md` governs all Ladon work; its results are
   in `ladon/KEPT.md`.
 

@@ -139,6 +139,13 @@ existed at all.
 
 ## V1 ACE rebuilt against the traced faults (\$36.28; \$67.07 with ablations)
 
+> **Note of 2026-12-07.** Change (b) no longer needs a paid teacher:
+> checked reference proofs of the training problems exist, sealed, in
+> `reference_proofs/`. The teacher parameters below and the \$23.10
+> teacher line of `budget.md` are superseded. Change (b) is also planned
+> alone, as G1. Current plan: `docs/experiment_plan.md` (sections 4 and
+> 6, G1 and V1).
+
 | Change | Fault it answers |
 |---|---|
 | a. Luna in every role | The paper's protocol; a Luna-authored book did no worse; already in F1 |

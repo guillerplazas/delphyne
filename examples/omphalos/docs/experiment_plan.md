@@ -1,4 +1,4 @@
-# Experiment plan (proposal of 2026-11-23, revised 2026-11-25)
+# Experiment plan (proposal of 2026-11-23, revised 2026-11-25, 2026-12-08 and 2026-12-09)
 
 **Status: proposal. Nothing in it has been run and nothing is authorized.**
 Guille decides what is launched and when. This file is the working plan for
@@ -36,6 +36,12 @@ every parameter this file does not restate.
    as program and prompt, each idea is tested alone before any merge,
    and an idea inside the noise gets more runs by registered looks
    (`AGENTS.md`, *Two threads, two evaluations*).
+9. Since 8 Dec: checked reference proofs of the open problems exist,
+   sealed (`reference_proofs/`, section 4). The ACE paper's setting with
+   ground truth is added as G1 and tested alone (section 6). V1 needs no
+   paid teacher any more. Since 9 Dec: a proof is handed out only to the
+   Reflector of an experiment listed in the store, and the re-check
+   accepts `imo_1966_p5`.
 
 **Reading order for an agent.** Section 1 for the rules, section 6 for the
 experiment you were asked about, section 8 before launching anything.
@@ -265,6 +271,76 @@ Reasons:
 Agents never open testX or the challenge file (`AGENTS.md`, *In force*).
 T1's script takes its problem list as a path that Guille supplies.
 
+### Reference proofs (since 8 Dec)
+
+`reference_proofs/` holds one checked Rocq proof per open problem,
+encrypted (`reference_proofs/README.md`; tool
+`tools/data/reference_proofs.py`). They are the correct answers of the
+ACE paper's setting with ground truth (G1, V1).
+
+| Part | Problems | Proved | False as stated | Open |
+|---|---|---|---|---|
+| Fit (trainX, adapt_pool, original 60) | 200 | 198 | 2 | 0 |
+| Check (validationX, ladonX) | 80 | 80 | 0 | 0 |
+
+- **Source.** 226 proofs were found by earlier runs of this project
+  and re-checked (162 Fit, 64 Check); 52 were written for the store on
+  7 Dec by a Claude Code session (36 Fit, 16 Check). No public set of
+  Rocq proofs of miniF2F was found.
+- **Check.** Each proof passed the independent re-check
+  (`experiments/fresh/recheck.py`: compile, assumptions, `coqchk`)
+  before it was sealed, and again from the sealed files (`audit`).
+- **One reader: the Reflector of a listed experiment** (Guille, 9 Dec;
+  `reference_proofs/README.md`). As in the ACE paper, the Reflector
+  alone is shown the correct answer.
+  - `release` works only for a run inside a campaign named in
+    `reference_proofs/EXPERIMENTS.txt`. The list is empty: a name is
+    added when Guille authorizes the experiment (G1, V1).
+  - The learner calls it for the Fit problems its Generator failed. The
+    proofs come back in memory, no file is written, and every release
+    is logged (`RELEASES.jsonl`: experiment, run, role, names).
+  - The learner puts a proof into the Reflector's request only, next to
+    a fixed line (`REFLECTOR_MARK`). The Generator, the Curator and the
+    book never hold a proof; what the Reflector writes about it reaches
+    the Curator, as in the paper.
+  - The Check part cannot be released: no book may contain anything
+    learned from a Check proof.
+- **Who else is kept out, and how** (8 Dec).
+  - The solver reaches the disk only through Rocq commands, and those
+    cannot decrypt. Encryption alone keeps it out; no passphrase is
+    involved, so nothing is typed during a campaign.
+  - Agent sessions are barred by the rule in `AGENTS.md` and, on Claude
+    Code, by a hook. This is not cryptographic. Guille can make it so
+    at any time with a passphrase on the keys.
+- **With the KI-Toolbox.** Nothing of the store is uploaded. A released
+  proof leaves i34-gpu01 in one way: inside the Reflector's request, to
+  the gateway and the model's provider. That is limited to the Fit
+  problems in the release log. No proof is pasted into the web
+  interface.
+- **Proof that this held.** A run records every request it sends to
+  the gateway (`cache.yaml`, the transport snapshots).
+  `reference_proofs scan <run>` reads those records and must pass after
+  each run (section 8). It fails on a proof written for the store
+  outside the run it was released to, and on a released proof anywhere
+  but in a Reflector's input.
+- **Keys.** Without passphrase, in `~/.config/omphalos/`; a backup of
+  9 Dec is in `~/backups/` on the same disk. A copy on another machine
+  is Guille's to make (`reference_proofs/README.md`).
+- **False as stated** (`imo_1987_p6`, `mathd_numbertheory_126`, both
+  in Fit): no reference proof can exist. The store holds a refutation
+  of each, accepted by the checker: with the statement as the only
+  extra assumption, `False` follows. A learner skips them. Upstream
+  has the same two statements (read 8 Dec).
+- **`imo_1966_p5`** (Fit): its statement file holds two theorems, and
+  the re-check refused every proof of it. Since 9 Dec
+  (`experiments/fresh/recheck.py:statement_source`, decided by Guille)
+  the file is cut after the first theorem, the solver's. No campaign
+  was frozen and no recorded cell is of this problem, so no certificate
+  changes. A Ladon campaign frozen from now on has the fix.
+- The three defects are described for the upstream repository in
+  `docs/minif2f_statement_defects.md`; not sent.
+- testX, the challenge and the reserve have no reference proofs.
+
 **Ladon's use of the Fit role (25 Nov).** Ladon searches on all 200 Fit
 problems, dealt once into two halves of 100 (`ladon/v3/panels.py`):
 `fit_design`, whose attempts the planner reads, and `fit_screen`, where
@@ -306,17 +382,19 @@ use. Q0 replaces every estimate with a measured one.
 | E1 | What does each model solve, at what cost? How much do identical runs differ? | Matrix, 120 | $69 |
 | E2 | Which sequence of models is cheapest at the baseline's coverage? | E1's records; then Matrix, 120 | $4 |
 | W2 | Do completion, a history drop, a stop rule, an ACE book and a short note save, each alone? | Check, 80 | $55 |
-| V1 | Does ACE save once its lessons are checked? | Check, 80 | $25, conditional |
+| G1 | Does a book save more when the Reflector sees a correct proof of each failed training problem? | Check, 80 | $9.4, as F1's book |
+| V1 | Does ACE save once its lessons are checked? | Check, 80 | $25, conditional; less now, since no teacher is paid (not re-costed) |
 | L1 | Does Ladon find a change that saves, among the ideas that showed nothing by hand? | trainX records; then Check, 80 | $27 reserved |
 | X1 | Do the savings add up? | Check, 80 | $6 |
 | T1 | Does it hold on untouched problems? | Confirmation, 294 | $42; $84 with four draws |
 
-Total about $184 without V1 and L1, about $211 with L1's reserve. By
-month: Q0, E1, E2 about $81; W2 about $55 (plus $25 with V1); L1, X1 and
-T1 about $75 (or $117 with four draws in T1).
+Total about $184 without G1, V1 and L1, about $211 with L1's reserve. By
+month: Q0, E1, E2 about $81; W2 about $55 (plus about $9 with G1, and
+V1's $25 less its teacher); L1, X1 and T1 about $75 (or $117 with four
+draws in T1).
 
 Order: Q0, then E1, then E2 offline. W2 can run as soon as E1 has fixed the
-reference model. V1 after D1 (inside W2). L1 when Ladon is rebuilt. X1
+reference model. G1 with W2 or right after it. V1 after D1 (inside W2). L1 when Ladon is rebuilt. X1
 after W2 and L1. T1 last, once.
 
 ### Ideas already tested: where each goes
@@ -494,13 +572,65 @@ Sources: `report/experiment_proposal/savings.md` and `details.md`
 - **Cost.** Control $6.7; completion $6.3; drop $7.0; stop rule $6.0;
   book $9.4 with learning; completion with book $9.0; note $6.7; D1 $3.5.
 
+### G1 — A book learned with ground truth, alone (added 7 Dec)
+
+- **Why.** The ACE paper evaluates two settings: the Reflector is shown
+  the correct answer, or only the feedback of the execution (column "GT
+  labels"; audit in `latex-thesis/review/ace-ground-truth-audit.md`).
+  Every book of this project was learned in the second, weaker one. G1
+  is the first setting, as one change on F1.
+- **Configuration.** F1's learner and parameters. One input changes:
+  for a training problem the Generator failed, the Reflector also
+  receives the reference proof. On a solved problem nothing changes:
+  the Generator's checked proof is already a correct answer. The paper
+  shows the answer on every task; here that would add nothing.
+- **Prompt.** A new Reflector query with a field for the proof. The
+  Curator prompt carries the paper's warning that these answers are not
+  available when the book is used.
+- **Panel and draws.** As W2: Check, 80 × 3, one session, interleaved
+  with the control and with F1's book.
+- **Comparisons.** G1's book against F1's book (the effect of ground
+  truth) and against the baseline (the effect of the book). Cost first,
+  proofs beside it. Two comparisons, Holm-corrected.
+- **Before launch.** The campaign's name is in
+  `reference_proofs/EXPERIMENTS.txt`. One prompt template holds
+  `REFLECTOR_MARK`, the Reflector's, and a test of the learner says so.
+- **Checks before any outcome is read.** The release log lists exactly
+  the failed training problems, with role `reflector`.
+  `reference_proofs scan` passes on the learning run (a proof only in
+  the Reflector's input) and on the evaluation (no proof at all, of a
+  Fit or a Check problem). No rule of the book names a training
+  problem.
+- **What it can show.** Only failed training problems change (about a
+  third of trainX), so the difference between the two books is probably
+  inside the noise of Check 80 × 3 (section 5). An inconclusive result
+  gets its registered looks, or the larger training set of V1 (140
+  problems), before it is called a null.
+- **Then.**
+  - G1 saves and F1 does not: the books lacked correct answers, as the
+    paper's finance tasks did. V1 runs with ground truth regardless of
+    D1, and the gain is reported as distillation from a stronger model.
+  - Both equal the baseline: feedback quality is not what limits a book
+    here. This is the stronger null: it holds in the paper's best
+    setting.
+  - G1 gains on trainX only: memorization; report the gap.
+  - G1 costs more or loses proofs: list the rules that came from
+    reference proofs and where they fired.
+- **Cost.** Learning and three draws as F1's book in W2: $9.4. No teacher.
+- **Not built.** The learner of F1 (`docs/obsolete_audit_20261124.md`),
+  the new Reflector query and the campaign script. The reference proofs
+  are ready.
+
 ### V1 — ACE with checked lessons (conditional on D1)
 
-As details.md, V1, with two changes. The teacher proofs for trainX
-problems come from E1 (any model's re-checked proof), so only adapt_pool
-needs a paid teacher. Every rule carries a snippet that compiled (P9).
-Evaluated on Check, 80 × 3, against W2's control only if run in W2's
-session; otherwise with its own interleaved control.
+As details.md, V1, with two changes. The teacher proofs come from the
+sealed store (`reference_proofs/`, section 4), released to the Reflector
+for the training problems Luna fails: neither E1's records nor a paid Terra
+teacher is needed (details.md's teacher parameters and the $23.10 line
+of budget.md no longer apply). Every rule carries a snippet that compiled
+(P9). Evaluated on Check, 80 × 3, against W2's control only if run in
+W2's session; otherwise with its own interleaved control. Its change (b)
+is G1; V1's ablation "without b" is then read against G1.
 
 ### L1 — Ladon over the ideas that showed nothing by hand
 
@@ -611,8 +741,10 @@ I1 to I3 for Ladon).
    KIT tariff with a simulated cache.
 5. Counting the 88 once-run problems in T1.
 6. Stdlib changes, if P7 cannot be done locally.
-7. From round 4 and still open: the V1 teacher. H1 runs as a plain
-   drop; a drop with notes is an idea for Ladon.
+7. Proposed 7 Dec, for Guille to confirm: the V1 teacher is the sealed
+   store of reference proofs (the open point of round 4). Open: whether G1 runs with W2, and whether its learner trains
+   on trainX (40) or on trainX plus the adaptation pool (140). H1 runs
+   as a plain drop; a drop with notes is an idea for Ladon.
 8. Decided 25 Nov: how Ladon runs (L1, section 6). Decided 30 Nov: the
    workhorse is GLM at effort low. Open: the notice to KIT before L0's
    remaining batches (up to 39,040 requests), with two questions, whether
@@ -632,6 +764,11 @@ I1 to I3 for Ladon).
       family of comparisons and the "then" list, before the run.
 - [ ] The run uses `runtime/campaign_budget.py` with a ledger.
 - [ ] No path, import or test touches testX or the challenge file.
+- [ ] A run that uses reference proofs belongs to a campaign listed in
+      `reference_proofs/EXPERIMENTS.txt` and got them through `release`
+      (`RELEASES.jsonl`), for Fit problems and for its Reflector only.
+- [ ] After the run, `reference_proofs scan <run folder>` passes. This
+      holds for every run, with or without reference proofs.
 
 ## 9. Files
 
