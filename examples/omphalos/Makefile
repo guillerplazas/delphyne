@@ -71,6 +71,8 @@ test-unit:
 	$(GUARD) pytest -q tests/test_matrix_cascade.py tests/test_proof_blocks.py
 	$(GUARD) pytest -q tests/test_fresh_solver.py tests/test_fresh_campaign.py
 	$(GUARD) pytest -q tests/test_fresh_recheck.py
+	$(GUARD) pytest -q tests/test_reference_proofs.py
+	$(GUARD) pytest -q tests/test_reference_guard.py
 	$(GUARD) pytest -q tests/test_ladon_v3.py
 	$(GUARD) ladon.v3.panels --check
 	$(GUARD) pytest -q tests/test_obsolete.py
@@ -634,6 +636,12 @@ thesis-import:
 
 thesis-guard-setup:
 	python -m tools.maintenance.thesis_setup guard
+
+# The hook that keeps agent sessions away from the reference proofs
+# (tools/maintenance/reference_guard.py; Claude Code only).
+.PHONY: reference-guard-setup
+reference-guard-setup:
+	python tools/maintenance/reference_guard.py --install
 
 # Ladon, the overnight improvement loop (ladon/README.md).
 -include ladon/ladon.mk

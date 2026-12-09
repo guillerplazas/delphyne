@@ -41,6 +41,7 @@ cuts step 3, `docs/context_cuts_discussion_20261116.md` §9):
 """
 
 from runtime.paths import OMPHALOS_ROOT
+from tools.maintenance import reference_guard
 from tools.maintenance.thesis_guard import THESIS_ROOT, WRITABLE_DIRS
 from tools.maintenance.thesis_setup import GUARD_SCRIPT, hook_installed
 
@@ -212,6 +213,23 @@ def check_git_exclude(report: Report) -> None:
         report.note(".git/info/exclude: local-only files excluded")
 
 
+def check_reference_guard(report: Report) -> None:
+    """Agent sessions stay away from the reference proofs. Claude Code
+    only: Codex has no adapter (`reference_guard.py` says why)."""
+    if not reference_guard.GUARD_SCRIPT.is_file():
+        report.fail(f"{reference_guard.GUARD_SCRIPT} is missing")
+    if (HOME / ".claude").is_dir():
+        if reference_guard.hook_installed():
+            report.note("Claude Code: reference guard hook installed")
+        else:
+            report.fail(
+                "Claude Code reference guard hook is not installed; "
+                "run `make reference-guard-setup`"
+            )
+    else:
+        report.note("~/.claude absent: reference guard hook not checked")
+
+
 def check_thesis_guard(report: Report) -> None:
     """Agents stay out of the thesis on both harnesses."""
     if not GUARD_SCRIPT.is_file():
@@ -370,6 +388,7 @@ def main() -> int:
     check_codex_profile(report)
     check_git_exclude(report)
     check_thesis_guard(report)
+    check_reference_guard(report)
     check_scope_bytes(report)
     check_memory_index(report)
     check_stale_labels(report)
