@@ -296,7 +296,8 @@ ACE paper's setting with ground truth (G1, V1).
   - `release` works only for a run inside a campaign named in
     `reference_proofs/EXPERIMENTS.txt`. The list is empty: a name is
     added when Guille authorizes the experiment (G1, V1).
-  - The learner calls it for the Fit problems its Generator failed. The
+  - The learner calls it for the Fit problems it trains on (all of
+    them, as in the paper, or only the failed ones: open, G1). The
     proofs come back in memory, no file is written, and every release
     is logged (`RELEASES.jsonl`: experiment, run, role, names).
   - The learner puts a proof into the Reflector's request only, next to
@@ -382,7 +383,7 @@ use. Q0 replaces every estimate with a measured one.
 | E1 | What does each model solve, at what cost? How much do identical runs differ? | Matrix, 120 | $69 |
 | E2 | Which sequence of models is cheapest at the baseline's coverage? | E1's records; then Matrix, 120 | $4 |
 | W2 | Do completion, a history drop, a stop rule, an ACE book and a short note save, each alone? | Check, 80 | $55 |
-| G1 | Does a book save more when the Reflector sees a correct proof of each failed training problem? | Check, 80 | $9.4, as F1's book |
+| G1 | Does a book save more when the Reflector sees a correct proof of each training problem, as in the paper's setting with labels? | Check, 80 | $9.4, as F1's book |
 | V1 | Does ACE save once its lessons are checked? | Check, 80 | $25, conditional; less now, since no teacher is paid (not re-costed) |
 | L1 | Does Ladon find a change that saves, among the ideas that showed nothing by hand? | trainX records; then Check, 80 | $27 reserved |
 | X1 | Do the savings add up? | Check, 80 | $6 |
@@ -579,14 +580,53 @@ Sources: `report/experiment_proposal/savings.md` and `details.md`
   labels"; audit in `latex-thesis/review/ace-ground-truth-audit.md`).
   Every book of this project was learned in the second, weaker one. G1
   is the first setting, as one change on F1.
-- **Configuration.** F1's learner and parameters. One input changes:
-  for a training problem the Generator failed, the Reflector also
-  receives the reference proof. On a solved problem nothing changes:
-  the Generator's checked proof is already a correct answer. The paper
-  shows the answer on every task; here that would add nothing.
-- **Prompt.** A new Reflector query with a field for the proof. The
-  Curator prompt carries the paper's warning that these answers are not
-  available when the book is used.
+- **Reference: what ACE does** (Guille, 9 Dec: the paper's experiment
+  is the reference; official code read that day at commit `82709de`,
+  `ace/ace.py:_train_single_sample` and `ace/prompts/`).
+  1. The Generator answers a training sample with the book. The
+     environment compares the answer with the label, in both settings.
+  2. The Reflector runs on every sample, right or wrong. With labels,
+     its prompt holds the field "Ground Truth Answer" on every call.
+  3. After a wrong answer: up to three rounds (`max_num_rounds`), each
+     one reflection and then a new attempt of the Generator on the same
+     sample with that reflection, until the answer is right.
+  4. The Curator receives the last reflection, the question's context
+     and the book, not the label. Its prompt says that the reflection
+     was made with ground truth that will not be available when the
+     book is used.
+  5. The Generator never receives the label. It receives reflections,
+     in the attempts of step 3 only.
+- **Configuration.** F1's learner and parameters, and one changed
+  input: the Reflector also receives the reference proof, as in step 2,
+  on every training problem that has one. The Curator's prompt carries
+  the warning of step 4. Nothing else receives a proof.
+- **Adaptations, open for discussion with Guille** (none decided).
+  1. *Proof on every problem, or only on failed ones.* The paper: every
+     sample. There a label on a right answer says nothing new. Here it
+     does: the reference is a second proof, possibly a shorter one,
+     which is what a book about cost could learn from. Default: as the
+     paper. "Only on failed problems" (the plan of 7 Dec) stays possible
+     as an ablation, if G1 shows an effect.
+  2. *The repeated attempts of step 3.* Each is a full solver run, so
+     three rounds can more than double the cost of learning, and with a
+     proof in view the Reflector can dictate the answer, so "right
+     after reflection" says little. Whatever is chosen holds for F1 and
+     G1 alike: one input differs between them.
+  3. *A whole proof copied out by the Reflector.* The paper has no rule
+     against it. Here `scan` fails if a released proof stands, whole,
+     anywhere but in the Reflector's input: a rule that carries a
+     training proof is memorization, and the claim that only the
+     Reflector was given the proofs can then be checked. Relaxing it is
+     one line of the scan.
+  4. *Problems without a label.* Two Fit statements are false and have
+     no proof. The paper has a label for every sample. For these the
+     Reflector gets the prompt without ground truth.
+  5. *Where the labels come from.* The paper's are dataset labels (for
+     AppWorld, reference code). Ours are proofs found by earlier runs
+     of this project (226) or written by a stronger model (52). A gain
+     is reported as distillation.
+  6. *Online adaptation with labels* (the paper's second mode, on the
+     test split) is not run: no Check proof is ever released.
 - **Panel and draws.** As W2: Check, 80 × 3, one session, interleaved
   with the control and with F1's book.
 - **Comparisons.** G1's book against F1's book (the effect of ground
@@ -596,14 +636,16 @@ Sources: `report/experiment_proposal/savings.md` and `details.md`
   `reference_proofs/EXPERIMENTS.txt`. One prompt template holds
   `REFLECTOR_MARK`, the Reflector's, and a test of the learner says so.
 - **Checks before any outcome is read.** The release log lists exactly
-  the failed training problems, with role `reflector`.
+  the training problems of the run that have a proof, with role
+  `reflector`.
   `reference_proofs scan` passes on the learning run (a proof only in
   the Reflector's input) and on the evaluation (no proof at all, of a
   Fit or a Check problem). No rule of the book names a training
   problem.
-- **What it can show.** Only failed training problems change (about a
-  third of trainX), so the difference between the two books is probably
-  inside the noise of Check 80 × 3 (section 5). An inconclusive result
+- **What it can show.** The new information is largest on the failed
+  training problems (about a third of trainX by the older 40-problem
+  runs; E1 will measure it), so the difference between the two books is
+  probably inside the noise of Check 80 × 3 (section 5). An inconclusive result
   gets its registered looks, or the larger training set of V1 (140
   problems), before it is called a null.
 - **Then.**

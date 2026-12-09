@@ -3,7 +3,9 @@
 One checked Rocq proof per open miniF2F problem, encrypted. They are the
 "ground truth" of the ACE paper's labelled setting (Zhang et al.,
 arXiv 2510.04618, column "GT labels"): a known-correct answer shown to
-the Reflector for a training problem the solver failed.
+the Reflector for a training problem. The paper's experiment is the
+reference (Guille, 2026-12-09); what it does, and the adaptations still
+open, are in `docs/experiment_plan.md`, section 6, G1.
 
 Tool and full description: `tools/data/reference_proofs.py`.
 
@@ -37,14 +39,18 @@ Tool and full description: `tools/data/reference_proofs.py`.
    everything. G1 and V1 of `docs/experiment_plan.md` are the planned
    entries; none is listed yet.
 2. The learner of a run inside that campaign calls `release(run folder,
-   names)` for the training problems its Generator failed. Only sealed,
+   names)` for the problems it trains on (the paper shows the answer
+   on every sample; "only where the Generator failed" is an open
+   adaptation). Only sealed,
    proved Fit problems are accepted. The proofs come back in memory.
 3. The learner puts each proof into the Reflector's request, in the
    same message as the line `REFLECTOR_MARK` of the tool ("Reference
    proof (ground truth, for the Reflector only):"). No other prompt
    template holds that line, and the proof is passed to no other role.
-   What the Reflector writes about the proof goes to the Curator as in
-   the paper; the proof itself does not.
+   What the Reflector writes about the proof goes to the Curator, and
+   to the Generator if the learner repeats an attempt with the
+   reflection, as in the paper's code. The proof itself does not: the
+   paper has no such rule, this is an adaptation (plan, G1).
 4. `RELEASES.jsonl` gets one line: date, experiment, run, role
    (`reflector`), problem names.
 5. After the run, `scan` reads everything the run sent to a model and
@@ -113,8 +119,8 @@ code changes.
 
 > The reference proofs are stored encrypted. The solver can only send
 > Rocq commands and cannot decrypt them. A proof is handed out only to
-> the Reflector of a listed experiment, for a training problem the
-> solver failed, and every such release is logged. After every run all
+> the Reflector of a listed experiment, for a problem it trains on,
+> and every such release is logged. After every run all
 > recorded requests were scanned: no reference proof was found outside
 > a Reflector's input of the run it was released to. Agent sessions are
 > barred by rule and by a hook.

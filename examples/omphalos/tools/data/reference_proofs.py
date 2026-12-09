@@ -4,8 +4,8 @@ The sealed store of reference proofs (`reference_proofs/`).
 Why this exists: the ACE paper (Zhang et al., arXiv 2510.04618) also
 evaluates a setting in which the Reflector is shown a known-correct
 answer ("GT labels"). In this project that answer is a checked Rocq
-proof of a training problem the solver failed. The store holds one such
-proof per open problem, so that the setting can be tested without a paid
+proof of a training problem. The store holds one such proof per open
+problem, so that the setting can be tested without a paid
 teacher, and so that no oracular program can come by a proof outside a
 logged release.
 
