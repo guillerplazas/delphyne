@@ -13,7 +13,11 @@ What the re-check does, for one proof (`recheck`):
 1. Takes the **original problem file** as the statement. The proof text
    replaces its single `Proof. Admitted.` and nothing else; a proof that
    holds a forbidden command (`Admitted`, `Axiom`, a second theorem, ...)
-   is refused before compiling (`runtime/proof_safety.py`).
+   is refused before compiling (`runtime/proof_safety.py`). A file that
+   holds a further theorem after the problem's own (`imo_1966_p5.v`
+   adds `imo_1966_p5'`) is cut after the problem's admitted proof
+   (`statement_source`, since 2026-12-09); until then the verifier
+   refused every proof of such a problem.
 2. Compiles the file with `rocq compile` in a fresh folder.
 3. Reads `Print Assumptions` and refuses any axiom outside an allow-list.
 4. Runs `coqchk` on the compiled module.
@@ -85,13 +89,39 @@ def allowed_axioms(source: str) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
+_THEOREM = re.compile(r"\b(?:Theorem|Lemma|Example|Corollary)\s+([\w']+)")
+_ADMITTED_PROOF = re.compile(r"\bProof\s*\.\s*Admitted\s*\.")
+
+
+def statement_source(source: str, theorem: str) -> str:
+    """The statement the verifier is given: `source`, a problem file,
+    cut right after the admitted proof of `theorem` if further theorems
+    follow it.
+
+    The verifier accepts a file with exactly one theorem. What follows a
+    theorem cannot bear on its proof, so the cut changes nothing about
+    what is proved. A file is cut only if `theorem` is its first theorem
+    and its admitted proof comes before the second; any other file is
+    returned as it is, and the verifier refuses it as before."""
+    clean = mask_literals(source)
+    headers = list(_THEOREM.finditer(clean))
+    if len(headers) <= 1 or headers[0][1] != theorem:
+        return source
+    hole = _ADMITTED_PROOF.search(clean, headers[0].end())
+    if hole is None or hole.start() > headers[1].start():
+        return source
+    return source[: hole.end()] + "\n"
+
+
 def recheck(
     problem_file: str, theorem: str, proof: str, seconds: float = SECONDS
 ) -> dict[str, Any]:
     """The verifier's certificate for `proof` against the original
     problem file. `passed` is true only if the file compiles, every
     assumption is allowed and the kernel check accepts the module."""
-    source = (OMPHALOS_ROOT / problem_file).read_text()
+    source = statement_source(
+        (OMPHALOS_ROOT / problem_file).read_text(), theorem
+    )
     return verifier.verify(
         source,
         theorem,

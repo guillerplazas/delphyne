@@ -111,6 +111,31 @@ def test_wrong_and_unsafe_proofs_are_rejected() -> None:
         assert result["error"]
 
 
+def test_a_file_with_a_second_theorem_is_checked_on_its_first() -> None:
+    # `imo_1966_p5.v` also states `imo_1966_p5'`. The verifier accepts
+    # one theorem only and refused every proof of the problem.
+    theorem = "imo_1966_p5"
+    problem = panel("fit_screen")[theorem]
+    whole = (OMPHALOS_ROOT / problem.file).read_text()
+    cut = rc.statement_source(whole, theorem)
+    assert whole.startswith(cut.rstrip("\n")) and len(cut) < len(whole)
+    assert cut.count("Admitted.") == 1 and whole.count("Admitted.") == 2
+    assert f"{theorem}'" not in cut
+    # The second theorem is not the problem: its file is left whole, and
+    # so is a file with one theorem.
+    assert rc.statement_source(whole, theorem + "'") == whole
+    plain = (OMPHALOS_ROOT / CHECK[CLOSED[0]].file).read_text()
+    assert rc.statement_source(plain, CLOSED[0]) == plain
+    # The candidate is now compiled: a wrong proof fails in Rocq, no
+    # longer on the shape of the file.
+    wrong = rc.recheck(problem.file, theorem, "lia.")
+    assert not wrong["passed"] and "compile" in wrong
+    # A proof that ends its theorem and opens the next one is still
+    # refused before compiling.
+    unsafe = rc.recheck(problem.file, theorem, "lia.\nQed.\nGoal True.")
+    assert not unsafe["passed"] and "compile" not in unsafe
+
+
 def test_a_run_gets_one_certificate_per_reported_proof(tmp_path: Path) -> None:
     def cell(name: str, success: bool, values: list[str]) -> Path:
         directory = tmp_path / "configs" / name
